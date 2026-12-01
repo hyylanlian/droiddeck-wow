@@ -127,7 +127,7 @@ object WoWLaunch {
     }
 
     private fun gzipAsset(context: Context): java.io.InputStream =
-        java.util.zip.GZIPInputStream(context.assets.open(WoWPaths.HELPER_GZIP))
+        java.util.zip.GZIPInputStream(context.assets.open(WoWPaths.HELPER_PACKED))
 
     private fun digest(input: java.io.InputStream): String {
         val hash = MessageDigest.getInstance("SHA-256")
