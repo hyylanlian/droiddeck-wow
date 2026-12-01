@@ -228,8 +228,11 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
         ) { value ->
             WoWResolution.of(value)?.let {
                 WoWPrefs.setResolution(ctx, it)
-                folder?.let { f -> WoWLaunch.configureGame(ctx, f) }
-                refresh++
+                scope.launch {
+                    // configureGame may rescan the library; it must not run on the UI thread.
+                    folder?.let { f -> withContext(Dispatchers.IO) { WoWLaunch.configureGame(ctx, f) } }
+                    refresh++
+                }
             }
         }
 
@@ -240,8 +243,10 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             enabled = !busy,
         ) { value ->
             WoWPrefs.setPerfMode(ctx, WoWPerfMode.of(value))
-            folder?.let { f -> WoWLaunch.configureGame(ctx, f) }
-            refresh++
+            scope.launch {
+                folder?.let { f -> withContext(Dispatchers.IO) { WoWLaunch.configureGame(ctx, f) } }
+                refresh++
+            }
         }
         Text("散热优先会缓存 DXVK 动态资源并缩短帧队列；标准模式保持默认。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
