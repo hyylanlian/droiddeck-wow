@@ -1,0 +1,121 @@
+# DroidDeck 魔兽无限服（原生 ARM64）
+
+把 wow-forever 的「魔兽无限服」启动能力嵌入 DroidDeck 的独立商店入口：安装/更新暴雪官方 Windows
+ARM64 客户端（`wowf` / `_forever_`），用 DroidDeck 自己的 ARM64 Proton + gamescope + DXVK 启动，
+不搬运 Winlator 容器。
+
+DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 15 处带锚点校验的
+插入（`anchors.json`），由 `integrate.py` 两阶段应用。上游发版后跑 `update.sh <tag>` 重新嵌入。
+
+## 目录
+
+```
+droiddeck-wow/
+├── UPSTREAM                  # 基准 tag / commit / tree / helper sha256
+├── anchors.json              # 每个插入点的锚点、插入文本、marker、asset 校验
+├── integrate.py              # 校验 -> 复制 overlay -> 应用锚点 -> 版本号 -> report
+├── build.sh                  # 拉取 pin 的 tag（GitHub 加速站）-> integrate -> gradle
+├── update.sh <tag>           # 新 tag：clone -> --check -> 构建 -> 成功后写回 UPSTREAM
+├── seams.md                  # 上游新增 Store / when 分支时的补丁顺序
+├── overlay/                  # 全部 Kotlin/资源/asset，按上游相对路径放置
+│   ├── app/src/main/java/com/droiddeck/launcher/wow/...
+│   ├── app/src/main/res/drawable-nodpi/wow_cover.xml, wow_hero.xml
+│   └── app/src/main/assets/wow-session-bridge.exe
+├── tools/wow-session-bridge/ # helper C 源码 + build.sh + chkstk.S（ARM64 栈探测）
+└── tests/                    # 移植到 DroidDeck 的 JVM 测试（integrate 复制进 app/src/test）
+```
+
+## 首次集成 / 构建
+
+```bash
+cd droiddeck-wow
+./build.sh                       # 默认 UPSTREAM 的 tag，clone 到 /tmp/DroidDeck-<tag>
+# 或指定：./build.sh 0.7.11 /root/build/DroidDeck-0.7.11
+```
+
+`GITHUB_MIRROR` 可换加速站（默认 `https://gh-proxy.com/https://github.com`）：
+
+```bash
+GITHUB_MIRROR=https://gh-proxy.com/https://github.com ./update.sh 0.8.0
+```
+
+`services.gradle.org` 不可达时用本地 Gradle 8.12.1 跳过 wrapper 下载：
+
+```bash
+GRADLE_BIN=/opt/gradle-8.12.1/bin/gradle ./build.sh 0.7.11 /root/build/DroidDeck-0.7.11
+```
+
+只校验/应用：
+
+```bash
+python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --check
+python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
+```
+
+`--check` 失败时退出码 2，`integration-report.txt` 列出文件、期望锚点、当前文件片段；**只改
+`anchors.json`，不改上游文件**。重复运行是幂等的（`// DD-WOW <marker>` 已存在则跳过）。
+
+版本号：`integrate.py` 把 `versionCode` +1000、`versionName` 加 `-wow`，因此每次上游发版都能覆盖安装，
+并与官方签名区分（同包名不同签名，首次需卸载官方版）。
+
+## helper
+
+`tools/wow-session-bridge/build.sh` 用 llvm-mingw（msvcrt）构建，输出到 `overlay/app/src/main/assets/`。
+产物可重复（无 PE 时间戳/ build id）。本仓库 pin 的产物：
+
+```
+PE32+ executable (GUI) Aarch64, msvcrt only
+sha256 194ebdd74b4ebefa04dc02fe2b8f22b75dd4a8b10f7dfd937a857709c4d58473
+```
+
+`integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
+提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。
+
+无参数模式（DroidDeck 使用）：helper 与客户端同目录，读 `wow-login.txt` / `wow-identity.txt`，
+写 HKLM 机器身份与 `C:\.windows-serial`，然后启动 `_forever_\Wow-ARM64.exe` 并等待退出。
+兼容模式（`helper <request> <game> [args...]`）保留给 wow-forever 的旧脚本。
+
+## 关键行为
+
+| 领域 | 行为 |
+|:---|:---|
+| 商店入口 | `Store.WOWINFINITE`，独立 chip + **魔兽无限服** 页面；`Store.folder = "WoWForever"`（无空格） |
+| 账号 | 本地商店：`StoreAccounts` 只写 `access_token=local` 标记，无登录/登出动作 |
+| 安装 | `WowClientDownloader`（HttpURLConnection，无 OkHttp）：build/cdn config → indices → ARM64 客户端 → 最后写 `.build.info`，中断可续装 |
+| 更新/回退 | patch server 比对；`KNOWN_BUILDS` 回退；更新失败恢复旧 sidecar |
+| 启动 | `StoreLaunch.prepare` 路由到 `WoWLaunch.prepare`：WTF 方案恢复 → Config.wtf → 身份 → helper → 浏览器 SSO |
+| 登录 | 浏览器 SSO + loopback bridge（`WoWAuth` + `WoWLoginActivity`），国际服/国服 host，`platform="WinA"`；不保存密码，不清理共用 WebView 的 Cookie |
+| 区域/分辨率 | `Config.wtf` 强制 `gxApi/agentUID/portal/gxFullscreenResolution/gxWindowedResolution`；国服强制 zhCN |
+| WTF 方案 | `WoWProfileStore`：快照/切换/journal 恢复/路径穿越防护/插件集合；启动前 `applyLaunchPolicy` |
+| 插件 | 复用 DroidDeck Addons 标签（`WowAddons.targets` 识别 `_forever_/Interface/AddOns`），安装后按方案重放 `.toc.disabled` |
+| 环境 | 每游戏 `PROTON_NO_NTSYNC=1`、`WINEESYNC=0`、`MESA_VK_WSI_PRESENT_MODE=mailbox`、`PULSE_LATENCY_MSEC=144`、`GAMENATIVE_HOSTNAME=<身份>`；散热优先追加 DXVK 缓存/帧队列；不覆盖玩家自己改过的键 |
+| 自动组件 | `WinCompSources.forGame` 对魔兽无限服返回空：原生 ARM64 客户端不需要 VC++/DirectX |
+| Steam 快捷方式 | 不发布魔兽无限服快捷方式（否则绕过 `prepare`，SSO 未准备） |
+| 自更新 | `UpdateWatch` 在本构建禁用，更新只走 `update.sh` |
+
+## 与计划不同的取舍（已实现，非遗留）
+
+1. **不引入 `wow_strings.xml`**：页面/Activity 用中文常量，避免与上游 32 个语言目录的资源合并和 R 冲突。
+2. **封面/头图用 vector drawable**（`android.resource://` URI），不打包第三方 WoW 美术资源。
+3. **不镜像侧载目录**（不做 symlink）：`定位已有文件` 只接受位于 `StoreInstallRoot` 存储根内
+   `<root>/WoWForever/...` 的完整客户端，否则明确提示移动位置；跨 bind 的符号链接在 Wine 里会悬空。
+4. **准备失败也会调用 `onReady`**：否则 DroidDeck 停在「正在准备」无法给出错误；失败写日志后由游戏
+   自身报错。
+5. **不做 `-prepare-only` 备用模式**：只有确认 Session 被挂起时才需要，当前先走「启动即登录」路径。
+
+## 验证
+
+```bash
+python3 -m py_compile integrate.py
+python3 integrate.py --upstream-dir <checkout> --check --expect-tree <tree>
+python3 integrate.py --upstream-dir <checkout> --report
+(cd <checkout> && ./gradlew -PskipRust=true :app:compileDebugKotlin)
+(cd <checkout> && ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*')
+bash tools/wow-session-bridge/build.sh <aarch64-w64-mingw32-clang> overlay/app/src/main/assets/wow-session-bridge.exe
+```
+
+设备端：卸载官方 `com.droiddeck.launcher` 后安装本构建 → 商店 → 魔兽无限服 → 安装/定位 → 关闭浏览器
+登录启动一次（helper 日志 `direct launch`）→ 开启浏览器登录启动（`WoWLoginActivity`，日志
+`ticket: N bytes`，helper 写 `WEB_TOKEN`）→ 插件/方案/身份/回退。
+
+未在真机验证的项：ARM64 Proton 首次启动、SSO 端到端、CN 网络（网易 host 可达性）。这些依赖真机与网络。

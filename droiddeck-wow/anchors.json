@@ -1,0 +1,194 @@
+{
+  "suite_version": "1",
+  "upstream": {
+    "tag": "0.7.11",
+    "commit": "c6169cba808d82f4d247b00bf01827506c1db54d",
+    "tree": "0e588a24b47378a9c76f343c31463f3543286153",
+    "date": "2026-11-25"
+  },
+  "overwrites": [],
+  "assets": [
+    {
+      "source": "overlay/app/src/main/assets/wow-session-bridge.exe",
+      "sha256": "9d017253f6209ec20e954c21542aab46fa4eeaa2cb42ed9cec1558cfc5c9b537"
+    }
+  ],
+  "anchors": [
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/Store.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "    BATTLENET(\"battlenet\", \"Battle.net\", \"Battle.net\"),",
+      "insert": "    WOWINFINITE(\"wowinfinite\", \"魔兽无限服\", \"魔兽无限\"),",
+      "marker": "store-enum",
+      "description": "The 魔兽无限服 store id; its own tab in the stores page."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/Store.kt",
+      "op": "replace",
+      "anchor": "    val folder: String get() = if (this == ITCH) \"itch\" else shortLabel",
+      "replace": "    val folder: String get() = when (this) {\n        ITCH -> \"itch\"\n        WOWINFINITE -> \"WoWForever\"\n        else -> shortLabel\n    }",
+      "marker": "store-folder",
+      "description": "Store folder without spaces: the Wine helper passes the path to the client."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/App.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "        com.droiddeck.launcher.stores.StoresState.register(com.droiddeck.launcher.stores.battlenet.BattleNetBackend)",
+      "insert": "        com.droiddeck.launcher.stores.StoresState.register(com.droiddeck.launcher.wow.WoWInfiniteBackend)\n        com.droiddeck.launcher.wow.WoWInfiniteBackend.ensureAccount(this)",
+      "marker": "app-register",
+      "description": "Registers the store and marks it usable without an account."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/App.kt",
+      "op": "replace",
+      "anchor": "        com.droiddeck.launcher.update.UpdateWatch.sync(this, com.droiddeck.launcher.update.AppUpdates.follow(this, null))",
+      "replace": "        if (!com.droiddeck.launcher.wow.WoWInfiniteBackend.forkBuild) {\n            com.droiddeck.launcher.update.UpdateWatch.sync(this, com.droiddeck.launcher.update.AppUpdates.follow(this, null))\n        }",
+      "marker": "app-updater",
+      "description": "This build never follows the upstream self-updater; updates ship from this integration package."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/StoreLaunch.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "    fun prepare(context: Context, game: Library.SteamGame, onReady: () -> Unit) {",
+      "insert": "        if (game.source == Store.WOWINFINITE.id) {\n            com.droiddeck.launcher.wow.WoWLaunch.prepare(context, game, onReady)\n            return\n        }",
+      "marker": "launch-hook",
+      "description": "Routes the store's Play path through WoWLaunch.prepare (WTF profile, Config.wtf, identity, browser sign-in)."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/runtime/WowAddons.kt",
+      "op": "replace",
+      "anchor": "        if (game.source != Store.BATTLENET.id) return emptyList()",
+      "replace": "        if (game.source == Store.WOWINFINITE.id) {\n            val folder = game.gameFiles ?: return emptyList()\n            val addOns = File(folder, \"${com.droiddeck.launcher.wow.WoWClientDownloader.FLAVOR_DIR}/Interface/AddOns\")\n            return listOf(Target(com.droiddeck.launcher.wow.WoWClientDownloader.FLAVOR_DIR, addOns)).filter { it.addOns.isDirectory }\n        }\n        if (game.source != Store.BATTLENET.id) return emptyList()",
+      "marker": "addons-target",
+      "description": "Lets the existing Addons tab install/update 魔兽无限服 add-ons in _forever_/Interface/AddOns."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/SteamLiveShortcuts.kt",
+      "op": "replace",
+      "anchor": "    fun sync(context: Context, games: List<AddedGames.Game>, include: (AddedGames.Game) -> Boolean = { it.source != Library.ADDED }) {",
+      "replace": "    fun sync(context: Context, games: List<AddedGames.Game>, include: (AddedGames.Game) -> Boolean = { it.source != Library.ADDED && it.source != Store.WOWINFINITE.id }) {",
+      "marker": "shortcut-exclude",
+      "description": "A Steam shortcut would start the client directly and skip the browser sign-in."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/ui/StoreChips.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "    Store.BATTLENET.id -> SourceColours(Color(0xFF0A2440), Color(0xFF9DD1FF), Color(0xFF148EFF))",
+      "insert": "    Store.WOWINFINITE.id -> SourceColours(Color(0xFF241A08), Color(0xFFFFD37A), Color(0xFFFF9E1A))",
+      "marker": "chip-colours",
+      "description": "Bronze/gold chip colours for the store."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/ui/StoreChips.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "    Store.BATTLENET.id -> Store.BATTLENET.label",
+      "insert": "    Store.WOWINFINITE.id -> Store.WOWINFINITE.label",
+      "marker": "chip-label",
+      "description": "Chip label for the store."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/ui/StoresPage.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "        Store.ROCKSTAR -> Color(0xFFFCAF17) to Color(0xFFD98E00)",
+      "insert": "        Store.WOWINFINITE -> Color(0xFFFF9E1A) to Color(0xFFD97B00)",
+      "marker": "store-palette",
+      "description": "Store theme colours."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/ui/StoresPage.kt",
+      "op": "insert",
+      "position": "before",
+      "anchor": "                                else -> Storefront(st, query, s, a, grids.getOrPut(k) { LazyGridState() }, clearSearchFocus = openGame != null, onQuery = { query = it }, onOpen = { open(it) })",
+      "insert": "                                st == Store.WOWINFINITE -> com.droiddeck.launcher.wow.WoWInfinitePage(s, a, Modifier.fillMaxSize())",
+      "marker": "store-page",
+      "description": "The store's own page replaces the catalog grid."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/ui/ManageStores.kt",
+      "op": "insert",
+      "position": "before",
+      "anchor": "    store == Store.ITCH -> StoreAccount.NEEDS_KEY",
+      "insert": "    store == Store.WOWINFINITE -> StoreAccount.SIGNED_IN",
+      "marker": "manage-account",
+      "description": "A local store: no sign-in row, no API key."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/frontend/WinCompSources.kt",
+      "op": "insert",
+      "position": "after",
+      "anchor": "    fun forGame(context: Context, game: Library.SteamGame): List<Finding> {",
+      "insert": "        // The ARM64 client needs no Windows runtime components; the helper never runs their installers.\n        if (game.source == Store.WOWINFINITE.id) return emptyList()",
+      "marker": "wincomp-skip",
+      "description": "Keeps the auto component installer away from the native client's prefix."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/CloudSaves.kt",
+      "op": "replace",
+      "anchor": "            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR -> \"\"",
+      "replace": "            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR, Store.WOWINFINITE -> \"\"",
+      "marker": "cloudsave-none-template",
+      "description": "No cloud saves for this store; keeps the exhaustive when compiling."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/CloudSaves.kt",
+      "op": "replace",
+      "anchor": "            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR -> null",
+      "replace": "            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR, Store.WOWINFINITE -> null",
+      "marker": "cloudsave-no-folder",
+      "description": "No cloud save folder for this store."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/CloudSaves.kt",
+      "op": "replace",
+      "anchor": "        Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR -> null",
+      "replace": "        Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR, Store.WOWINFINITE -> null",
+      "marker": "cloudsave-no-transport",
+      "description": "No cloud transport for this store."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/LoginFlows.kt",
+      "op": "replace",
+      "anchor": "        Store.ITCH, Store.XBOX, Store.BATTLENET -> null",
+      "replace": "        Store.ITCH, Store.XBOX, Store.BATTLENET, Store.WOWINFINITE -> null",
+      "marker": "login-flow-none",
+      "description": "A local store has no browser sign-in flow."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/StoreSizes.kt",
+      "op": "replace",
+      "anchor": "                        Store.GOG, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR -> {}",
+      "replace": "                        Store.GOG, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR, Store.WOWINFINITE -> {}",
+      "marker": "sizes-cache-none",
+      "description": "The client's size is not a store-wide constant."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/stores/StoreSizes.kt",
+      "op": "replace",
+      "anchor": "        Store.GOG, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR -> 0L",
+      "replace": "        Store.GOG, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR, Store.WOWINFINITE -> 0L",
+      "marker": "sizes-unknown",
+      "description": "Unknown size: the client streams its data, so no fixed number is shown."
+    },
+    {
+      "file": "app/src/main/AndroidManifest.xml",
+      "op": "insert",
+      "position": "after",
+      "anchor": "        <activity\n            android:name=\".stores.StoreLoginActivity\"\n            android:exported=\"false\"\n            android:screenOrientation=\"user\"\n            android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|density\"\n            android:theme=\"@style/AppTheme\" />",
+      "insert": "        <activity\n            android:name=\".wow.WoWLoginActivity\"\n            android:exported=\"false\"\n            android:launchMode=\"singleTop\"\n            android:screenOrientation=\"user\"\n            android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode\"\n            android:theme=\"@style/AppTheme\" />",
+      "marker": "manifest-login",
+      "description": "The Battle.net WebView sign-in activity."
+    },
+    {
+      "file": "app/build.gradle",
+      "op": "version",
+      "marker": "version",
+      "description": "versionCode + 1000, versionName with -wow, so each upstream release installs over the previous integration build."
+    }
+  ]
+}

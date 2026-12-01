@@ -1,0 +1,42 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Clone DroidDeck at the pinned tag
+        run: |
+          tag=$(sed -n 's/^tag=//p' droiddeck-wow/UPSTREAM)
+          git clone --depth 1 --branch "$tag" https://github.com/Droid-Deck/DroidDeck.git /tmp/upstream
+          git -C /tmp/upstream rev-parse HEAD 'HEAD^{tree}'
+      - name: Validate anchors
+        run: |
+          tree=$(sed -n 's/^tree=//p' droiddeck-wow/UPSTREAM)
+          python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --check --expect-tree "$tree"
+      - name: Apply overlay
+        run: python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --report
+      - name: Wow unit tests
+        working-directory: /tmp/upstream
+        run: ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*'
+      - name: Build release APK
+        working-directory: /tmp/upstream
+        run: ./gradlew -PskipRust=true :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: droiddeck-wow-apk
+          if-no-files-found: warn
+          path: |
+            /tmp/upstream/app/build/outputs/apk/release/*.apk
+            /tmp/upstream/app/build/test-results/testDebugUnitTest/*.xml
+            droiddeck-wow/integration-report.json
+            droiddeck-wow/integration-report.txt

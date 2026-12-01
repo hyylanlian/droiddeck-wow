@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wide hero art for the 魔兽无限服 store entry. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="1024dp"
+    android:height="576dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="576">
+    <path
+        android:fillColor="#1A1206"
+        android:pathData="M0,0h1024v576h-1024z" />
+    <path
+        android:fillColor="#2E2009"
+        android:pathData="M0,420 L220,300 L420,380 L640,250 L850,340 L1024,260 L1024,576 L0,576 Z" />
+    <path
+        android:fillColor="#3A2810"
+        android:pathData="M0,470 L260,380 L470,440 L700,330 L900,400 L1024,350 L1024,576 L0,576 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFD37A"
+        android:strokeWidth="8"
+        android:pathData="M512,288m-150,0a150,150 0,1 0,300 0a150,150 0,1 0,-300 0" />
+    <path
+        android:fillColor="#FF9E1A"
+        android:pathData="M512,180l22,64h67l-54,40 21,65 -56,-38 -56,38 21,-65 -54,-40h67z" />
+    <path
+        android:fillColor="#FFD37A"
+        android:pathData="M512,330l14,40h42l-34,25 13,41 -35,-24 -35,24 13,-41 -34,-25h42z" />
+</vector>

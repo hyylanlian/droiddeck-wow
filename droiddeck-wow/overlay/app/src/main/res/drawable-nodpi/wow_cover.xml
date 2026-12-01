@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder cover for the 魔兽无限服 store entry: gold sigil on the store's dark bronze field. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#241A08"
+        android:pathData="M0,0h512v512h-512z" />
+    <path
+        android:fillColor="#3A2810"
+        android:pathData="M256,48a208,208 0,1 0,0.1 0z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFD37A"
+        android:strokeWidth="10"
+        android:pathData="M256,84a172,172 0,1 0,0.1 0z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF9E1A"
+        android:strokeWidth="6"
+        android:pathData="M256,120a136,136 0,1 0,0.1 0z" />
+    <path
+        android:fillColor="#FFD37A"
+        android:pathData="M256,140l26,74h78l-63,46 24,76 -65,-44 -65,44 24,-76 -63,-46h78z" />
+    <path
+        android:fillColor="#FF9E1A"
+        android:pathData="M256,300l18,52h55l-44,32 17,53 -46,-31 -46,31 17,-53 -44,-32h55z" />
+</vector>

@@ -1,0 +1,32 @@
+package com.droiddeck.launcher.wow
+
+import java.io.File
+
+/** Layout shared by the installer, the launcher and the Wine helper. */
+object WoWPaths {
+    /** Folder the store owns inside the chosen storage root. No spaces: the helper passes paths to Wine. */
+    const val ROOT_NAME = "WoWForever"
+
+    /** Blizzard's product flavor folder that holds the client binary and WTF. */
+    const val FLAVOR = "_forever_"
+
+    const val EXE = "Wow-ARM64.exe"
+
+    /** The launch executable DroidDeck is pinned to; it prepares the session, then starts [EXE]. */
+    const val HELPER = "wow-session-bridge.exe"
+
+    const val LOGIN = "wow-login.txt"
+    const val IDENTITY = "wow-identity.txt"
+    const val LOG = "wow-bridge.log"
+    const val BUILD_INFO = ".build.info"
+
+    fun flavorDir(root: File): File = File(root, FLAVOR)
+
+    fun clientExe(root: File): File = File(flavorDir(root), EXE)
+
+    fun wtfDir(root: File): File = File(flavorDir(root), "WTF")
+
+    fun configWtf(root: File): File = File(wtfDir(root), "Config.wtf")
+
+    fun addonsDir(root: File): File = File(flavorDir(root), "Interface/AddOns")
+}

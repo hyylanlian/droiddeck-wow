@@ -1,0 +1,8 @@
+tag=0.7.11
+commit=c6169cba808d82f4d247b00bf01827506c1db54d
+tree=0e588a24b47378a9c76f343c31463f3543286153
+date=2026-11-25
+mirror=https://gh-proxy.com/https://github.com
+repo=Droid-Deck/DroidDeck.git
+helper=app/src/main/assets/wow-session-bridge.exe
+helper_sha256=9d017253f6209ec20e954c21542aab46fa4eeaa2cb42ed9cec1558cfc5c9b537
