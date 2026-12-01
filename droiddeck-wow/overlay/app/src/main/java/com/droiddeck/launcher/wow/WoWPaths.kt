@@ -17,9 +17,10 @@ object WoWPaths {
 
     /**
      * The helper as packaged: DroidDeck's release policy rejects any Windows executable in APK assets
-     * (they ship inside add-on packs), so the PE is stored gzipped and written out at install time.
+     * (they ship inside add-on packs), so the PE is stored gzipped. The name must not end in `.gz`:
+     * aapt2 decompresses such assets and strips the suffix, putting the bare PE back into the APK.
      */
-    const val HELPER_GZIP = "wow-session-bridge.exe.gz"
+    const val HELPER_PACKED = "wow-session-bridge.bin"
 
     const val LOGIN = "wow-login.txt"
     const val IDENTITY = "wow-identity.txt"
