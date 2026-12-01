@@ -14,6 +14,8 @@ Anchors live in anchors.json next to this script:
    "marker": "...", "description": "..."}
   {"file": "app/build.gradle", "op": "version", "marker": "version"}
 
+`comment` overrides the marker comment style for a file whose syntax is not Kotlin/XML
+(for example `"#"` for the Python launcher under `tools/linuxfs`).
 `overwrites` lists overlay paths allowed to replace an existing upstream file.
 """
 
@@ -60,7 +62,9 @@ def write(path, text):
         handle.write(text)
 
 
-def marker_line(path, marker):
+def marker_line(path, marker, style=None):
+    if style:
+        return "%s DD-WOW %s" % (style, marker)
     if path.endswith(".xml"):
         return "<!-- DD-WOW %s -->" % marker
     return "// DD-WOW %s" % marker
@@ -142,7 +146,7 @@ def validate_anchor(upstream, entry, problems, notes):
         problems.append("%s: file missing from the upstream checkout" % path)
         return None
     text = read(full)
-    line = marker_line(path, marker)
+    line = marker_line(path, marker, entry.get("comment"))
     applied = line in text
     if op == "version":
         if len(VERSION_CODE.findall(text)) != 1 or len(VERSION_NAME.findall(text)) != 1:
@@ -189,7 +193,7 @@ def apply_anchor(state):
     path = state["path"]
     text = state["text"]
     marker = entry["marker"]
-    line = marker_line(entry["file"], marker)
+    line = marker_line(entry["file"], marker, entry.get("comment"))
     if entry["op"] == "version":
         if state["applied"]:
             return text, "version already -wow"
@@ -375,7 +379,7 @@ def main(argv):
             name = VERSION_NAME.search(current)
             state["applied"] = bool(name and name.group(2).endswith("-wow"))
         else:
-            state["applied"] = marker_line(entry["file"], entry["marker"]) in current
+            state["applied"] = marker_line(entry["file"], entry["marker"], entry.get("comment")) in current
         updated, action = apply_anchor(state)
         if updated != current:
             write(path, updated)
