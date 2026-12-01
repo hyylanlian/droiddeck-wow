@@ -75,7 +75,7 @@ object WoWLaunch {
             Log.i(TAG, "no added game yet for ${folder.path}; environment left for the next launch")
             return
         }
-        val scope = Integer.toUnsignedString(game.appId)
+        val scope = java.lang.Long.toUnsignedString(game.appId)
         GameEnvironmentStore.setGameNoSteam(app, scope, true)
         val identity = WoWIdentity.load(app)
         mapOf(
