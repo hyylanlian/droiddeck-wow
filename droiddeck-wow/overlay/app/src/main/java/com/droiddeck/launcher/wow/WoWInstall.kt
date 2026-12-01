@@ -23,9 +23,17 @@ import java.io.File
 object WoWInstall {
     private const val TAG = "WoWInstall"
 
-    fun folder(context: Context, root: File): File = StoreInstallRoot.folderFor(
-        context.applicationContext, Store.WOWINFINITE, WoWInfiniteBackend.ID, WoWInfiniteBackend.TITLE, root,
-    )
+    /** Created and deleted in a picked folder to prove the app may write there (browser sign-in, helper, config). */
+    private const val WRITE_PROBE = ".droiddeck-write-probe"
+
+    /**
+     * The folder installs, updates and rollbacks write to: the adopted folder when one is registered (so an update
+     * lands in the player's own client), else the store folder inside [root].
+     */
+    fun folder(context: Context, root: File): File =
+        WoWPrefs.adoptedFolder(context.applicationContext)?.let(::File) ?: StoreInstallRoot.folderFor(
+            context.applicationContext, Store.WOWINFINITE, WoWInfiniteBackend.ID, WoWInfiniteBackend.TITLE, root,
+        )
 
     /** Removes what the store itself does not know about; [StoreInstalls.uninstall] deletes the folder tree. */
     fun uninstall(context: Context, folder: File) {
@@ -34,6 +42,15 @@ object WoWInstall {
         runCatching { File(folder, WoWPaths.LOGIN).delete() }
         runCatching { SessionPrefs.setAddedGameExe(app, folder.path, "") }
         runCatching { AddedExes.drop(app, folder.path) }
+        if (WoWPrefs.adoptedFolder(app) == folder.path) {
+            // The player's own folder: dropping the registration must never delete the client or the WTF data.
+            WoWPrefs.setAdoptedFolder(app, null)
+            runCatching { SessionPrefs.setAddedGameRemoved(app, folder.path, true) }
+            runCatching { AddedGames.remove(app, folder) }
+            runCatching { StoreInstalls.register(app) }
+            StoresState.post { StoresState.notifyLibraryChanged(app) }
+            return
+        }
         runCatching { StoreInstallRoot.scratchDir(app, Store.WOWINFINITE, WoWInfiniteBackend.ID).deleteRecursively() }
     }
 
@@ -48,21 +65,43 @@ object WoWInstall {
         AddedExes.put(app, AddedExes.Entry(folder.path, helper.path))
     }
 
-    /** The installed game folder, if the install is complete. */
-    fun installedFolder(context: Context): File? =
-        StoreInstallRoot.gameFolders(context.applicationContext).firstOrNull { folder ->
+    /** The installed game folder, if the install is complete: the adopted folder first, then the store roots. */
+    fun installedFolder(context: Context): File? {
+        val app = context.applicationContext
+        WoWPrefs.adoptedFolder(app)?.let(::File)?.takeIf { looksLikeClient(it) }?.let { return it }
+        return StoreInstallRoot.gameFolders(app).firstOrNull { folder ->
             StoreGameSidecar.read(folder)?.let { it.store == Store.WOWINFINITE && it.isInstalled } == true &&
                 File(folder, WoWPaths.HELPER).isFile
         }
+    }
 
     /** True when the picked folder holds a complete client (`.build.info`, `Data/`, the ARM64 exe). */
     fun looksLikeClient(folder: File): Boolean =
         File(folder, WoWPaths.BUILD_INFO).isFile && File(folder, "Data").isDirectory &&
             File(folder, "${WoWPaths.FLAVOR}/${WoWPaths.EXE}").isFile
 
-    /** Registers a folder the player already had: same sidecar, helper pin and environment as a fresh install. */
+    /** True when the app may create files in [folder]: the browser sign-in file, the helper and Config.wtf need it. */
+    fun writable(folder: File): Boolean {
+        val probe = File(folder, WRITE_PROBE)
+        return runCatching {
+            probe.delete()
+            probe.createNewFile() && probe.delete()
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Registers a folder the player already had (phone storage, SD card, an older install): same sidecar, helper
+     * pin, Wine mapping and environment as a fresh install. Throws [IllegalArgumentException] with a message the
+     * page shows verbatim when the folder cannot be used.
+     */
     fun adoptExisting(context: Context, folder: File): StoreGameSidecar {
         val app = context.applicationContext
+        require(looksLikeClient(folder)) { "所选目录缺少 .build.info、Data/ 或 ${WoWPaths.FLAVOR}/${WoWPaths.EXE}" }
+        require(writable(folder)) { "目录不可写：${folder.path}" }
+        // Outside the store roots the folder needs its own Wine bind; DroidDeck maps phone storage already.
+        if (AddedGames.guestPath(app, folder) == null) AddedGames.bindFolder(app, folder)
+        require(AddedGames.guestPath(app, folder) != null) { "该目录无法映射到 Wine，请选择内部存储或 SD 卡目录" }
+        SessionPrefs.setAddedGameRemoved(app, folder.path, false)
         WoWLaunch.ensureConfig(app, folder)
         WoWIdentity.writeFile(folder, app)
         WoWLaunch.installHelper(app, folder)
@@ -76,7 +115,11 @@ object WoWInstall {
             installVersion = WoWClientDownloader.installedVersion(folder).orEmpty(),
             installedAt = System.currentTimeMillis(),
         )
-        StoreInstalls.complete(app, folder, sidecar)
+        sidecar.write(folder)
+        WoWPrefs.setAdoptedFolder(app, folder.path)
+        // Not StoreInstalls.complete: that one assumes a folder inside a store root and copies store art into it.
+        // configureGame rescans, so the folder is listed before it writes DROIDDECK_NO_STEAM and the Bionic pick.
+        StoreInstalls.register(app)
         WoWLaunch.configureGame(app, folder)
         StoresState.post { StoresState.notifyLibraryChanged(app) }
         return sidecar
@@ -158,6 +201,8 @@ object WoWInstall {
             cancelled = true
             if (!deleteFiles || update) return
             val folder = folder(app, root)
+            // The adopted folder is the player's own copy: cancelling an install must never delete it.
+            if (WoWPrefs.adoptedFolder(app) == folder.path) return
             StoreInstalls.discard(app, folder, listOf(StoreInstallRoot.scratchDir(app, Store.WOWINFINITE, WoWInfiniteBackend.ID)))
         }
     }
