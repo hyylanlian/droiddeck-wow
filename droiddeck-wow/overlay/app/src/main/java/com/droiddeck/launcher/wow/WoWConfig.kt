@@ -2,7 +2,6 @@ package com.droiddeck.launcher.wow
 
 import android.util.Log
 import java.io.File
-import java.util.Locale
 
 /**
  * Config.wtf and the launch-time cvar policy.
@@ -68,8 +67,10 @@ object WoWConfig {
         if (!flavorInfo.exists()) {
             flavorInfo.writeText("Product Flavor!STRING:0\nwowf\n")
         }
-        val portal = portalOf(root) ?: region.portal
-        val china = region.china || portal.equals("CN", ignoreCase = true)
+        // The store always has a chosen region (device default until changed), and that choice wins over what
+        // an earlier install left in the file: the portal decides which realm list the client logs into.
+        val portal = region.portal
+        val china = region.china
         val defaults = if (china) {
             DEFAULTS + mapOf("textLocale" to "\"zhCN\"", "audioLocale" to "\"zhCN\"")
         } else {
@@ -103,15 +104,6 @@ object WoWConfig {
         val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
         configWtf.writeText((kept + forcedLines).joinToString("\n") + "\n")
     }
-
-    /** The portal Config.wtf already points at, else the install's region from `.build.info`. */
-    fun portalOf(root: File): String? =
-        runCatching { WoWPaths.configWtf(root).takeIf { it.isFile }?.readLines() }.getOrNull()
-            ?.firstOrNull { it.startsWith("SET portal ", ignoreCase = true) }
-            ?.substringAfter(" ")?.substringAfter(" ")?.trim('"')?.takeIf { it.isNotBlank() }
-            ?.uppercase(Locale.ROOT)
-            ?: WoWClientDownloader.readBuildInfo(File(root, WoWPaths.BUILD_INFO))
-                ?.get("Branch")?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
 
     /**
      * Forwards the profile store's takeover policy: with a WTF profile active we force the four account-sync
