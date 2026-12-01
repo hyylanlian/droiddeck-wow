@@ -4,8 +4,8 @@
 ARM64 客户端（`wowf` / `_forever_`），用 DroidDeck 自己的 ARM64 Proton + gamescope + DXVK 启动，
 不搬运 Winlator 容器。
 
-DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 15 处带锚点校验的
-插入（`anchors.json`），由 `integrate.py` 两阶段应用。上游发版后跑 `update.sh <tag>` 重新嵌入。
+DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 26 处带锚点校验的
+改动（`anchors.json`），由 `integrate.py` 两阶段应用。上游发版后跑 `update.sh <tag>` 重新嵌入。
 
 ## 目录
 
@@ -86,7 +86,9 @@ gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
 | 账号 | 本地商店：`StoreAccounts` 只写 `access_token=local` 标记，无登录/登出动作 |
 | 安装 | `WowClientDownloader`（HttpURLConnection，无 OkHttp）：build/cdn config → indices → ARM64 客户端 → 最后写 `.build.info`，中断可续装 |
 | 更新/回退 | patch server 比对；`KNOWN_BUILDS` 回退；更新失败恢复旧 sidecar |
-| 启动 | `StoreLaunch.prepare` 路由到 `WoWLaunch.prepare`：WTF 方案恢复 → Config.wtf → 身份 → helper → 浏览器 SSO |
+| 启动 | `StoreLaunch.prepare` 路由到 `WoWLaunch.prepare`：WTF 方案恢复 → Config.wtf → 身份 → helper → 浏览器 SSO；`NoSteamLaunch` 对本商店固定走 `droiddeck-proton-run`，不经过 Steam（`steam.exe` 断言 `steamclient_main.c:375` 即由此而来） |
+| 定位已有文件 | 可选手机存储/SD 卡里任意可写、能映射进 Wine 的目录（`.build.info` + `Data/` + `_forever_/Wow-ARM64.exe`）：注册 `AddedExes` 条目与 `wow_forever/adopted_folder`；`/storage/emulated/0/...` 由 `guestPath` 映射成 `/root/Storage/...`，其他卡先 `bindFolder`；卸载只移除注册、保留文件 |
+| 运行模式 | 默认 `DroidDeck-Bionic`（`SessionPrefs.nativeUserland=true`，无 proot）：`WoWLaunch.ensureBionic` 写本游戏的 Proton pick，`droiddeck-proton-run` 读 `games.json` 的 `dir` 并用该工具启动；未安装时页面提示去「组件」页安装，启动回落到 DroidDeck 的默认 Proton |
 | 登录 | 浏览器 SSO + loopback bridge（`WoWAuth` + `WoWLoginActivity`），国际服/国服 host，`platform="WinA"`；不保存密码，不清理共用 WebView 的 Cookie |
 | 区域/分辨率 | `Config.wtf` 强制 `gxApi/agentUID/portal/gxFullscreenResolution/gxWindowedResolution`；国服强制 zhCN |
 | WTF 方案 | `WoWProfileStore`：快照/切换/journal 恢复/路径穿越防护/插件集合；启动前 `applyLaunchPolicy` |
@@ -100,8 +102,9 @@ gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
 
 1. **不引入 `wow_strings.xml`**：页面/Activity 用中文常量，避免与上游 32 个语言目录的资源合并和 R 冲突。
 2. **封面/头图用 vector drawable**（`android.resource://` URI），不打包第三方 WoW 美术资源。
-3. **不镜像侧载目录**（不做 symlink）：`定位已有文件` 只接受位于 `StoreInstallRoot` 存储根内
-   `<root>/WoWForever/...` 的完整客户端，否则明确提示移动位置；跨 bind 的符号链接在 Wine 里会悬空。
+3. **不镜像侧载目录**（不做 symlink）：`定位已有文件` 接受任何可读可写、能映射进 Wine 的目录：
+   手机存储 `/storage/emulated/0/...` 由 `AddedGames.guestPath` 直接映射成 `/root/Storage/...`，
+   其他卡先 `AddedGames.bindFolder` 建立 bind；跨 bind 的符号链接在 Wine 里会悬空，所以不用 symlink。
 4. **准备失败也会调用 `onReady`**：否则 DroidDeck 停在「正在准备」无法给出错误；失败写日志后由游戏
    自身报错。
 5. **不做 `-prepare-only` 备用模式**：只有确认 Session 被挂起时才需要，当前先走「启动即登录」路径。
