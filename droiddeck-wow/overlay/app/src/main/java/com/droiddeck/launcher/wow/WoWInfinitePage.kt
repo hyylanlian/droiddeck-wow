@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +38,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.runtime.WowAddons
+import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
@@ -51,6 +57,7 @@ import com.droiddeck.launcher.ui.FrontEndActions
 import com.droiddeck.launcher.ui.FrontEndState
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -60,6 +67,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val running = s.running != null || SessionState.running
     var refresh by remember { mutableStateOf(0) }
     val entry: DownloadEntry? = StoresState.download("${Store.WOWINFINITE.id}:${WoWInfiniteBackend.ID}")
@@ -101,13 +109,36 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
     }
 
     fun play() {
+        message = null
         val current = folder ?: return
-        val game = WoWInstall.playableGame(ctx, current)
-        if (game == null) message = "游戏尚未注册到库，请稍后再试" else a.onSteamGame(game)
+        scope.launch {
+            val game = withContext(Dispatchers.IO) {
+                var found = WoWInstall.playableGame(ctx, current)
+                if (found == null) {
+                    // A folder adopted from outside the store roots is listed only after a scan.
+                    AddedGames.scan(ctx)
+                    found = WoWInstall.playableGame(ctx, current)
+                }
+                if (found != null) WoWLaunch.applyNoSteam(ctx, current)
+                found
+            }
+            if (game == null) {
+                message = "游戏目录未被 DroidDeck 识别（存储权限或路径不可见），请查看诊断"
+            } else {
+                a.onSteamGame(game)
+            }
+        }
     }
 
     fun uninstall() {
         val current = folder ?: return
+        if (WoWPrefs.adoptedFolder(ctx) == current.path) {
+            scope.launch {
+                withContext(Dispatchers.IO) { WoWInstall.uninstall(ctx, current) }
+                refresh++
+            }
+            return
+        }
         val sidecar = StoreGameSidecar.find(ctx, Store.WOWINFINITE, WoWInfiniteBackend.ID) ?: return
         StoresState.uninstall(ctx, InstalledStoreGame(sidecar, current)) { refresh++ }
     }
@@ -214,6 +245,41 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
         }
         Text("散热优先会缓存 DXVK 动态资源并缩短帧队列；标准模式保持默认。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+        Section("运行模式")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(
+                checked = WoWPrefs.bionic(ctx),
+                onCheckedChange = { enabled ->
+                    WoWPrefs.setBionic(ctx, enabled)
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            folder?.let { current ->
+                                if (enabled) {
+                                    WoWLaunch.ensureBionic(ctx, current, true)
+                                } else {
+                                    // Clearing the pick removes this game's Bionic entry; the Proton itself stays installed.
+                                    AddedGames.single(ctx, current.path)?.let { game ->
+                                        ProtonDefault.requestGame(ctx, java.lang.Long.toUnsignedString(game.appId), null)
+                                    }
+                                }
+                            }
+                        }
+                        refresh++
+                    }
+                },
+                enabled = !busy,
+            )
+            Text(if (WoWPrefs.bionic(ctx)) "Bionic（无 proot）" else "DroidDeck 默认", fontSize = 13.sp)
+        }
+        Text(
+            "全局 DroidDeck 设置“Run without proot”会开启；本游戏优先使用已安装的 DroidDeck-Bionic Proton。",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (ComponentsManager.protons(ctx).none { ComponentsManager.bionicTool(it.dir.name) }) {
+            Text("未安装 DroidDeck-Bionic，请在「组件」页安装（Proton 列表）", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        }
+
         Section("浏览器登录")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(
@@ -260,6 +326,29 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
         folder?.let { current ->
             Text("会话桥日志：${File(current, WoWPaths.LOG).path}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("游戏日志：${File(current, "${WoWPaths.FLAVOR}/Logs").path}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // What decides between the direct Proton launch and DroidDeck's Steam path; see 会话桥日志 for the rest.
+            val listed = AddedGames.single(current.path)
+            val scopeId = listed?.let { java.lang.Long.toUnsignedString(it.appId) }
+            val noSteam = scopeId?.let { id -> GameEnvironment.gameNoSteam(GameEnvironmentStore.read(ctx), id) }
+            val bionicTool = ComponentsManager.protons(ctx)
+                .filter { ComponentsManager.bionicTool(it.dir.name) }
+                .maxByOrNull { it.dir.name }
+            Text(
+                "浏览器登录：${if (WoWPrefs.browserLogin(ctx)) "已启用" else "未启用"}；" +
+                    "wow-login.txt ${if (File(current, WoWPaths.LOGIN).exists()) "存在" else "不存在"}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "DroidDeck 已识别：${if (listed != null) "是" else "否"}；NO_STEAM=${if (noSteam == true) "1" else "未设置"}（scope ${scopeId ?: "—"}）",
+                fontSize = 12.sp,
+                color = if (listed != null && noSteam == true) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            )
+            Text(
+                "Bionic Proton：${bionicTool?.dir?.name ?: "未安装"}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(onClick = { a.onBrowseFiles(current) }) { Text("打开游戏目录") }
         }
     }
@@ -290,16 +379,24 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             title = { Text("定位已有客户端") },
             text = {
                 FolderPicker(
-                    roots = StoreInstallRoot.roots(ctx),
+                    roots = locateRoots(ctx),
                     onPick = { picked ->
-                        val problem = locateProblem(ctx, picked)
+                        val problem = locateError(ctx, picked)
                         if (problem != null) {
                             message = problem
                         } else {
-                            WoWInstall.adoptExisting(ctx, picked)
-                            refresh++
-                            message = null
-                            dialog = null
+                            scope.launch {
+                                val failure = withContext(Dispatchers.IO) {
+                                    runCatching { WoWInstall.adoptExisting(ctx, picked) }.exceptionOrNull()
+                                }
+                                if (failure != null) {
+                                    message = failure.message ?: "无法注册该目录"
+                                } else {
+                                    refresh++
+                                    message = null
+                                    dialog = null
+                                }
+                            }
                         }
                     },
                 )
@@ -309,7 +406,11 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
         )
         PageDialog.Uninstall -> ConfirmDialog(
             title = "卸载魔兽无限服？",
-            text = "只删除客户端与配置，不删除角色数据以外的任何账号信息。",
+            text = if (folder != null && WoWPrefs.adoptedFolder(ctx) == folder.path) {
+                "该目录是你自己的文件：只移除注册，保留游戏文件、插件和角色数据。"
+            } else {
+                "只删除客户端与配置，不删除角色数据以外的任何账号信息。"
+            },
             confirm = "卸载",
             onDismiss = { dialog = null },
             onConfirm = { uninstall(); dialog = null },
@@ -362,15 +463,28 @@ private sealed interface PageDialog {
     data class Profiles(val folder: File?) : PageDialog
 }
 
-/** Where the picked folder has to live for DroidDeck's store scan and Wine bind to see it. */
-internal fun locateProblem(context: android.content.Context, picked: File): String? {
+/** Storage the picker browses: the store roots, phone storage and every card DroidDeck can read. */
+internal fun locateRoots(context: android.content.Context): List<File> =
+    (
+        StoreInstallRoot.roots(context) +
+            listOf(android.os.Environment.getExternalStorageDirectory()) +
+            context.getExternalFilesDirs(null).filterNotNull().map { File(it.absolutePath.substringBefore("/Android/")) }
+        ).distinctBy { it.absolutePath }
+
+/**
+ * What is wrong with a picked folder, or null when it can be adopted. Anywhere the player can browse is allowed:
+ * the folder must hold the client, be writable and map into the Wine prefix, but it no longer has to sit under a
+ * store root, so `<phone storage>/WoWForever` or a folder on an SD card is fine.
+ */
+internal fun locateError(context: android.content.Context, picked: File): String? {
     if (!picked.isDirectory) return "所选路径不是目录"
     if (!WoWInstall.looksLikeClient(picked)) return "该目录缺少 .build.info、Data/ 或 $FLAVOR_CLIENT"
-    val parent = picked.parentFile ?: return "所选路径无效"
-    if (parent.name != WoWPaths.ROOT_NAME) return "请把客户端移动到 ${StoreInstallRoot.installRoot(context).path}/${WoWPaths.ROOT_NAME} 下"
-    val root = parent.parentFile ?: return "所选路径无效"
-    if (StoreInstallRoot.roots(context).none { it.absolutePath == root.absolutePath }) {
-        return "该目录不在 DroidDeck 可见的存储根内，请移动到 ${StoreInstallRoot.installRoot(context).path}/${WoWPaths.ROOT_NAME} 下"
+    if (!WoWInstall.writable(picked) || picked.parentFile?.let { !WoWInstall.writable(it) } == true) {
+        return "目录不可写，浏览器登录/配置需要写入权限"
+    }
+    if (AddedGames.guestPath(context, picked) == null) {
+        AddedGames.bindFolder(context, picked)
+        if (AddedGames.guestPath(context, picked) == null) return "该目录无法映射到 Wine，请选择内部存储或 SD 卡目录"
     }
     return null
 }
