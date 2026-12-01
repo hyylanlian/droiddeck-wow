@@ -34,6 +34,7 @@ static WCHAR flavor_dir[PATH_CHARS];
 static WCHAR login_path[PATH_CHARS];
 static WCHAR identity_path[PATH_CHARS];
 static WCHAR log_path[PATH_CHARS];
+static WCHAR game_log_path[PATH_CHARS];
 
 static BYTE entropy_bytes[16] = {
     0xc8, 0x76, 0xf4, 0xae, 0x4c, 0x95, 0x2e, 0xfe,
@@ -381,7 +382,11 @@ static void focus_game(HANDLE process, DWORD process_id) {
 }
 
 /* Wine's CreateProcessW does not strip quotes from the first token, and the game's loader fails on a quoted path:
- * pass the executable as lpApplicationName and keep the first command-line token bare (short path when needed). */
+ * pass the executable as lpApplicationName and keep the first command-line token bare (short path when needed).
+ *
+ * The game's own stdout/stderr is where DXVK and Wine report a failed D3D device ("unable to start 3D
+ * acceleration" on screen, the reason only in the log), and a detached child has nowhere to write it. Append it to
+ * wow-game.log next to this helper and point DXVK's log at the game folder as well. */
 static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *const *args, int arg_count,
                        PROCESS_INFORMATION *child) {
     WCHAR command[BRIDGE_COMMAND_LIMIT];
@@ -401,12 +406,31 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
         if (!bridge_append_argument(command, BRIDGE_COMMAND_LIMIT, args[i])) return 0;
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     memset(child, 0, sizeof(*child));
-    if (!CreateProcessW(exe, command, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, directory, &startup, child)) {
+    HANDLE game_log = INVALID_HANDLE_VALUE;
+    if (game_log_path[0]) {
+        SECURITY_ATTRIBUTES inheritable = {sizeof(inheritable), NULL, TRUE};
+        game_log = CreateFileW(game_log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               &inheritable, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (game_log != INVALID_HANDLE_VALUE) {
+            startup.dwFlags = STARTF_USESTDHANDLES;
+            startup.hStdOutput = game_log;
+            startup.hStdError = game_log;
+            /* DXVK only says which Vulkan device it tried when it is told to keep a log. */
+            SetEnvironmentVariableW(L"DXVK_LOG_PATH", helper_dir);
+            SetEnvironmentVariableW(L"DXVK_LOG_LEVEL", L"info");
+            SetEnvironmentVariableW(L"WINEDEBUG", L"-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan");
+        }
+    }
+    BOOL started = CreateProcessW(exe, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, DETACHED_PROCESS,
+                                  NULL, directory, &startup, child);
+    if (game_log != INVALID_HANDLE_VALUE) CloseHandle(game_log);
+    if (!started) {
         char line[128];
         int n = snprintf(line, sizeof(line), "launch: CreateProcessW failed (%lu)", (unsigned long)GetLastError());
         if (n > 0) log_bridge(line);
         return 0;
     }
+    log_bridge("launch: game output appended to wow-game.log");
     return 1;
 }
 
@@ -470,6 +494,8 @@ static int handoff(const WCHAR *request_path, const WCHAR *game, const WCHAR *di
     address.sin_port = htons(port);
     result = 5;
     if (connect(peer, (struct sockaddr *)&address, sizeof(address))) goto done;
+    /* The game inherits the log handle only; never the session socket. */
+    SetHandleInformation((HANDLE)peer, HANDLE_FLAG_INHERIT, 0);
     result = 6;
     if (!make_proof("WOW-SESSION-CLIENT-1", nonce, client_proof) ||
         !make_proof("WOW-SESSION-SERVER-1", nonce, server_proof)) goto done;
@@ -589,7 +615,8 @@ int wmain(int argc, WCHAR **argv) {
         !join_path(game_exe, PATH_CHARS, flavor_dir, L"Wow-ARM64.exe") ||
         !join_path(login_path, PATH_CHARS, helper_dir, L"wow-login.txt") ||
         !join_path(identity_path, PATH_CHARS, helper_dir, L"wow-identity.txt") ||
-        !join_path(log_path, PATH_CHARS, helper_dir, L"wow-bridge.log")) return 2;
+        !join_path(log_path, PATH_CHARS, helper_dir, L"wow-bridge.log") ||
+        !join_path(game_log_path, PATH_CHARS, helper_dir, L"wow-game.log")) return 2;
     {
         char started[96];
         int n = snprintf(started, sizeof(started), "started argc=%d", argc);
