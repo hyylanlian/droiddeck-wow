@@ -54,7 +54,7 @@ object WoWAuth {
 
     fun setEnabled(context: Context, enabled: Boolean) {
         WoWPrefs.setBrowserLogin(context, enabled)
-        if (!enabled) signOut()
+        if (!enabled) signOut(context)
     }
 
     /** Drops the per-launch login file and turns browser sign-in off; accounts' cookies are left alone. */
