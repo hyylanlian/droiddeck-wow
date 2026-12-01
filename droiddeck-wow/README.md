@@ -4,7 +4,7 @@
 ARM64 客户端（`wowf` / `_forever_`），用 DroidDeck 自己的 ARM64 Proton + gamescope + DXVK 启动，
 不搬运 Winlator 容器。
 
-DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 26 处带锚点校验的
+DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 27 处带锚点校验的
 改动（`anchors.json`），由 `integrate.py` 两阶段应用。上游发版后跑 `update.sh <tag>` 重新嵌入。
 
 ## 目录
@@ -88,7 +88,7 @@ gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
 | 更新/回退 | patch server 比对；`KNOWN_BUILDS` 回退；更新失败恢复旧 sidecar |
 | 启动 | `StoreLaunch.prepare` 路由到 `WoWLaunch.prepare`：WTF 方案恢复 → Config.wtf → 身份 → helper → 浏览器 SSO；`NoSteamLaunch` 对本商店固定走 `droiddeck-proton-run`，不经过 Steam（`steam.exe` 断言 `steamclient_main.c:375` 即由此而来） |
 | 定位已有文件 | 可选手机存储/SD 卡里任意可写、能映射进 Wine 的目录（`.build.info` + `Data/` + `_forever_/Wow-ARM64.exe`）：注册 `AddedExes` 条目与 `wow_forever/adopted_folder`；`/storage/emulated/0/...` 由 `guestPath` 映射成 `/root/Storage/...`，其他卡先 `bindFolder`；卸载只移除注册、保留文件 |
-| 运行模式 | 默认 `DroidDeck-Bionic`（`SessionPrefs.nativeUserland=true`，无 proot）：`WoWLaunch.ensureBionic` 写本游戏的 Proton pick，`droiddeck-proton-run` 读 `games.json` 的 `dir` 并用该工具启动；未安装时页面提示去「组件」页安装，启动回落到 DroidDeck 的默认 Proton |
+| 运行模式 | 默认 `DroidDeck-Bionic`（`SessionPrefs.nativeUserland=true`，无 proot）：`WoWLaunch.ensureBionic` 写本游戏的 Proton pick，`droiddeck-proton-run` 读 `games.json` 的 `dir` 并用该工具启动；该 pick 已安装时 `SessionActivity` 跳过 DroidDeck 的种子 Proton（`Proton Experimental (ARM64)`，约 398 MB）下载，未安装 Bionic 时页面提示去「组件」页安装（该列表只在「Run without proot」开启时提供 Bionic） |
 | 登录 | 浏览器 SSO + loopback bridge（`WoWAuth` + `WoWLoginActivity`），国际服/国服 host，`platform="WinA"`；不保存密码，不清理共用 WebView 的 Cookie |
 | 区域/分辨率 | `Config.wtf` 强制 `gxApi/agentUID/portal/gxFullscreenResolution/gxWindowedResolution`；国服强制 zhCN |
 | WTF 方案 | `WoWProfileStore`：快照/切换/journal 恢复/路径穿越防护/插件集合；启动前 `applyLaunchPolicy` |
