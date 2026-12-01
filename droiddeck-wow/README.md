@@ -62,7 +62,8 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 `tools/wow-session-bridge/package.sh` 用 llvm-mingw（msvcrt）构建，再以 `gzip -n` 打包为
 `overlay/app/src/main/assets/wow-session-bridge.bin`（DroidDeck 的发版检查拒绝 APK assets 里出现任何
-`MZ` 可执行文件——Windows 程序只允许随 add-on pack 发布；安装时解压到游戏目录）。
+`MZ` 可执行文件——Windows 程序只允许随 add-on pack 发布；安装时解压到游戏目录）。后缀必须是 `.bin`
+而不是 `.gz`：aapt2 会把 `.gz` asset 解压并去掉后缀，裸 PE 又会回到 APK 里。
 产物可重复（无 PE 时间戳/ build id）。本仓库 pin 的产物：
 
 ```
