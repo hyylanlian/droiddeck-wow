@@ -27,6 +27,9 @@ jobs:
         run: git clone --depth 1 --branch "${{ steps.tag.outputs.tag }}" https://github.com/Droid-Deck/DroidDeck.git /tmp/upstream
       - name: Validate anchors
         run: python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --check
+      - name: Build add-on packs
+        working-directory: /tmp/upstream
+        run: bash tools/packs/build.sh app/build/packs
       - name: Apply and build
         run: |
           python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --report
