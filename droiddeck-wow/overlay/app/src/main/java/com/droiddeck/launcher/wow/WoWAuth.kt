@@ -2,6 +2,8 @@ package com.droiddeck.launcher.wow
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.droiddeck.launcher.wow.auth.BgsClient
 import com.droiddeck.launcher.wow.auth.BgsException
@@ -179,7 +181,15 @@ object WoWAuth {
         val intent = Intent(attempt.context, WoWLoginActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(WoWLoginActivity.EXTRA_CHALLENGE_URL, url)
-        attempt.context.startActivity(intent)
+        // Posting on the main thread is what an activity start from this background context is allowed to do.
+        Handler(Looper.getMainLooper()).post {
+            runCatching { attempt.context.startActivity(intent) }
+                .onFailure { error ->
+                    // No URL and no payload: only the failure class, then the helper falls back to a password login.
+                    Log.w(TAG, "cannot open the Battle.net page (${error.javaClass.simpleName})")
+                    fail(attempt, "无法打开 Battle.net 登录页，请重试")
+                }
+        }
     }
 
     private fun <T> withClient(attempt: Attempt, action: (BgsClient) -> T): T {
