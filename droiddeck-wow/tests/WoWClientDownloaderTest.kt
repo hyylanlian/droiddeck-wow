@@ -169,7 +169,7 @@ class WoWClientDownloaderTest {
     private companion object {
         val HEADER =
             "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|" +
-                "CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Arm64!DEC:1|" +
+                "CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|" +
                 "Version!STRING:0|Product!STRING:0\n"
 
         val BETA_ROWS =
