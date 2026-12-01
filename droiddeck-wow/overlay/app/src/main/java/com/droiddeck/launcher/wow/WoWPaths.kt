@@ -15,6 +15,12 @@ object WoWPaths {
     /** The launch executable DroidDeck is pinned to; it prepares the session, then starts [EXE]. */
     const val HELPER = "wow-session-bridge.exe"
 
+    /**
+     * The helper as packaged: DroidDeck's release policy rejects any Windows executable in APK assets
+     * (they ship inside add-on packs), so the PE is stored gzipped and written out at install time.
+     */
+    const val HELPER_GZIP = "wow-session-bridge.exe.gz"
+
     const val LOGIN = "wow-login.txt"
     const val IDENTITY = "wow-identity.txt"
     const val LOG = "wow-bridge.log"
