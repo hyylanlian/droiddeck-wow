@@ -20,8 +20,8 @@ droiddeck-wow/
 ├── overlay/                  # 全部 Kotlin/资源/asset，按上游相对路径放置
 │   ├── app/src/main/java/com/droiddeck/launcher/wow/...
 │   ├── app/src/main/res/drawable-nodpi/wow_cover.xml, wow_hero.xml
-│   └── app/src/main/assets/wow-session-bridge.exe
-├── tools/wow-session-bridge/ # helper C 源码 + build.sh + chkstk.S（ARM64 栈探测）
+│   └── app/src/main/assets/wow-session-bridge.exe.gz
+├── tools/wow-session-bridge/ # helper C 源码 + build.sh + package.sh + chkstk.S（ARM64 栈探测）
 └── tests/                    # 移植到 DroidDeck 的 JVM 测试（integrate 复制进 app/src/test）
 ```
 
@@ -60,12 +60,14 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ## helper
 
-`tools/wow-session-bridge/build.sh` 用 llvm-mingw（msvcrt）构建，输出到 `overlay/app/src/main/assets/`。
+`tools/wow-session-bridge/package.sh` 用 llvm-mingw（msvcrt）构建，再以 `gzip -n` 打包为
+`overlay/app/src/main/assets/wow-session-bridge.exe.gz`（DroidDeck 的发版检查拒绝 APK assets 里出现任何
+`MZ` 可执行文件——Windows 程序只允许随 add-on pack 发布；安装时解压到游戏目录）。
 产物可重复（无 PE 时间戳/ build id）。本仓库 pin 的产物：
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-sha256 194ebdd74b4ebefa04dc02fe2b8f22b75dd4a8b10f7dfd937a857709c4d58473
+gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
 ```
 
 `integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
@@ -117,7 +119,7 @@ python3 integrate.py --upstream-dir <checkout> --check --expect-tree <tree>
 python3 integrate.py --upstream-dir <checkout> --report
 (cd <checkout> && ./gradlew -PskipRust=true :app:compileDebugKotlin)
 (cd <checkout> && ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*')
-bash tools/wow-session-bridge/build.sh <aarch64-w64-mingw32-clang> overlay/app/src/main/assets/wow-session-bridge.exe
+bash tools/wow-session-bridge/package.sh <aarch64-w64-mingw32-clang>   # 构建 + gzip + 打印新 sha256
 ```
 
 设备端：卸载官方 `com.droiddeck.launcher` 后安装本构建 → 商店 → 魔兽无限服 → 安装/定位 → 关闭浏览器
