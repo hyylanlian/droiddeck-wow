@@ -30,6 +30,7 @@ OVERLAY = os.path.join(SUITE, "overlay")
 TESTS = os.path.join(SUITE, "tests")
 TESTS_TARGET = os.path.join("app", "src", "test", "java", "com", "droiddeck", "launcher", "wow")
 ANCHORS = os.path.join(SUITE, "anchors.json")
+MANIFEST = ".dd-wow-manifest.json"
 
 VERSION_CODE = re.compile(r"(?m)^(\s*versionCode\s+)(\d+)\s*$")
 VERSION_NAME = re.compile(r'(?m)^(\s*versionName\s+)"([^"]+)"\s*$')
@@ -236,6 +237,39 @@ def validate_assets(assets, problems, notes):
             notes.append("%s: pinned sha256 ok" % relative)
 
 
+def read_manifest(upstream):
+    path = os.path.join(upstream, MANIFEST)
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return set(json.load(handle).get("files", []))
+    except (OSError, ValueError):
+        return set()
+
+
+def prune_stale(upstream, previous, current, pin, problems):
+    """Deletes copies of overlay files we wrote earlier but no longer ship (a rename would otherwise
+    leave both names in the build). Never touches a path the pinned upstream commit tracks."""
+    tracked = tracked_files(upstream, pin) or set()
+    removed = []
+    for relative in sorted(previous - current):
+        if relative in tracked:
+            continue
+        full = os.path.join(upstream, relative)
+        if os.path.isfile(full):
+            os.unlink(full)
+            removed.append(relative)
+        elif os.path.isdir(full) and not os.listdir(full):
+            os.rmdir(full)
+    return removed
+
+
+def write_manifest(upstream, files):
+    path = os.path.join(upstream, MANIFEST)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"files": sorted(files)}, handle, indent=2)
+        handle.write("\n")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Embed the 魔兽无限服 overlay into DroidDeck.")
     parser.add_argument("--upstream-dir", default=".", help="DroidDeck checkout to integrate into")
@@ -315,6 +349,10 @@ def main(argv):
             handle.write(("\n".join(problems + notes) or "all anchors validated") + "\n")
         return 0 if not problems else 2
 
+    previous = read_manifest(upstream)
+    current = set(relative for relative, _source, _target in copies)
+    removed = prune_stale(upstream, previous, current, config.get("upstream", {}).get("commit", ""), problems)
+    report["pruned"] = removed
     results = []
     for relative, source, target in copies:
         if os.path.exists(target) and sha256(target) == sha256(source):
@@ -350,6 +388,7 @@ def main(argv):
             "sha256_after": sha256(path),
         })
     report["anchors"] = anchors_report
+    write_manifest(upstream, current)
     version = VERSION_NAME.search(read(os.path.join(upstream, "app", "build.gradle")))
     report["version_name"] = version.group(2) if version else ""
 
