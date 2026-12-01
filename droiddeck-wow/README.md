@@ -102,6 +102,12 @@ sha256 194ebdd74b4ebefa04dc02fe2b8f22b75dd4a8b10f7dfd937a857709c4d58473
 4. **准备失败也会调用 `onReady`**：否则 DroidDeck 停在「正在准备」无法给出错误；失败写日志后由游戏
    自身报错。
 5. **不做 `-prepare-only` 备用模式**：只有确认 Session 被挂起时才需要，当前先走「启动即登录」路径。
+6. **区域选择优先于已有 `Config.wtf` 的 portal**：商店里选的区域就是登录的 realm list，避免沿用旧安装
+   （例如从国服切到国际服后 portal 仍是 CN）。写之前不再参考旧文件。
+7. **CI 只做「裸克隆验证」**：`hyylanlian/droiddeck-wow` 的 `build` workflow 克隆 pin 的上游 tag、校验锚点、
+   应用 overlay、跑 `:app:compileDebugKotlin` 与 `com.droiddeck.launcher.wow.*` 单测；用锚点加入的
+   `-PwowBareClone=true` 跳过上游组件流水线（proot/runtime 预构建只存在于 DroidDeck 自己的 CI）。
+   发布 APK 仍应由上游构建流水线在本 overlay 之上构建（见 `seams.md`），而不是裸克隆。
 
 ## 验证
 
