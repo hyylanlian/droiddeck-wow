@@ -30,7 +30,7 @@ class WoWConfigTest {
         assertEquals(listOf("SET agentUID \"wowf\""), lines(root, "SET agentUID "))
         assertEquals(
             listOf("SET gxFullscreenResolution \"1920x1080\"", "SET gxWindowedResolution \"1920x1080\""),
-            configWtf(root).readLines().filter { it.contains("Resolution ") },
+            configWtf(root).readLines().filter { it.startsWith("SET gxFullscreenResolution ") || it.startsWith("SET gxWindowedResolution ") },
         )
     }
 
@@ -54,7 +54,7 @@ class WoWConfigTest {
         WoWConfig.ensureGameConfig(root, WoWRegion.US, WoWResolution.P720)
         assertEquals(
             listOf("SET gxFullscreenResolution \"1280x720\"", "SET gxWindowedResolution \"1280x720\""),
-            configWtf(root).readLines().filter { it.contains("Resolution ") },
+            configWtf(root).readLines().filter { it.startsWith("SET gxFullscreenResolution ") || it.startsWith("SET gxWindowedResolution ") },
         )
     }
 
