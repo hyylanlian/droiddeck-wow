@@ -68,8 +68,12 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 13858b0f47e1663751e9f9e2d11f49fdac8505d6a9d9145ae3f35660007f5253
+gzip sha256 13984ae0ba6da0caa48b54185cfd74cf7e1224c1386e3ddc93d490b108cb4864
 ```
+
+游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
+`DXVK_LOG_PATH=<game>`、`DXVK_LOG_LEVEL=info`、`WINEDEBUG=-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan`：
+`DETACHED_PROCESS` 的进程本来没有地方写日志，而 DXVK / wined3d 失败原因只在那里。
 
 `integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
 提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。该 sysroot 的 msvcrt 导入库里
