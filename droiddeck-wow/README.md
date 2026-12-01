@@ -68,11 +68,15 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
+gzip sha256 13858b0f47e1663751e9f9e2d11f49fdac8505d6a9d9145ae3f35660007f5253
 ```
 
 `integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
-提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。
+提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。该 sysroot 的 msvcrt 导入库里
+`_crt_atexit` 与 `__imp___msvcrt_exit` 被错写成「序号 0」导入（无名字），Wine 会把它们绑到
+unimplemented stub 并让进程 abort（真机日志：`Call from ... to unimplemented function msvcrt.dll.0`）；
+`crt_shim.c` 在本镜像里定义这两个符号，导入表只剩具名函数（可用
+`llvm-objdump -p <exe> | grep -c '^ *0  $'` 应为 0 复核）。
 
 无参数模式（DroidDeck 使用）：helper 与客户端同目录，读 `wow-login.txt` / `wow-identity.txt`，
 写 HKLM 机器身份与 `C:\.windows-serial`，然后启动 `_forever_\Wow-ARM64.exe` 并等待退出。
