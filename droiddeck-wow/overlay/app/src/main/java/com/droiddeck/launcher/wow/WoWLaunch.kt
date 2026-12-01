@@ -8,7 +8,10 @@ import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameResolution
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.session.ProtonDefault
+import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -52,6 +55,7 @@ object WoWLaunch {
         WoWProfileStore.applyLaunchPolicy(folder)
         WoWIdentity.writeFile(folder, app)
         installHelper(app, folder)
+        WoWInstall.pinHelper(app, folder)
         configureGame(app, folder)
         // Even an empty login.txt selects the password path instead of the launcher session.
         File(folder, "${WoWPaths.FLAVOR}/login.txt").delete()
@@ -68,12 +72,20 @@ object WoWLaunch {
      * Writes the per-game environment: DroidDeck's default Wine/environment for this client, the machine's
      * computer name for the DNS shim, the optional DXVK profile and the render resolution. A value the player
      * overrode in the game's settings is left alone.
+     *
+     * Returns true when the game is registered and `DROIDDECK_NO_STEAM` was written: without it DroidDeck starts
+     * the client through its Steam path, which asserts inside `steam.exe`.
      */
-    fun configureGame(context: Context, folder: File) {
+    fun configureGame(context: Context, folder: File): Boolean {
         val app = context.applicationContext
         val game = AddedGames.single(app, folder.path) ?: run {
-            Log.i(TAG, "no added game yet for ${folder.path}; environment left for the next launch")
-            return
+            // A folder adopted from outside the store roots is only listed after a scan.
+            AddedGames.scan(app)
+            AddedGames.single(app, folder.path)
+        }
+        if (game == null) {
+            Log.w(TAG, "added game not registered: ${folder.path}; DROIDDECK_NO_STEAM not applied")
+            return false
         }
         val scope = java.lang.Long.toUnsignedString(game.appId)
         GameEnvironmentStore.setGameNoSteam(app, scope, true)
@@ -89,6 +101,32 @@ object WoWLaunch {
         applyDxvkProfile(app, scope, WoWPrefs.perfMode(app) == WoWPerfMode.MAX)
         val (width, height) = WoWPrefs.resolution(app).size.split("x").map { it.toInt() }
         GameEnvironmentStore.setGameResolution(app, scope, GameResolution.Fixed(width, height))
+        ensureBionic(app, folder)
+        return true
+    }
+
+    /** Re-applies `DROIDDECK_NO_STEAM` right before Play, so a folder DroidDeck listed later still bypasses Steam. */
+    fun applyNoSteam(context: Context, folder: File): Boolean = configureGame(context, folder)
+
+    /**
+     * Picks an installed `DroidDeck-Bionic` Proton for this game and turns DroidDeck's "Run without proot" on:
+     * the client is ARM64 Windows, so the Bionic runtime needs no proot. Without one installed the pick is left
+     * to DroidDeck and only a log line records it.
+     */
+    fun ensureBionic(context: Context, folder: File, enabled: Boolean = WoWPrefs.bionic(context)) {
+        val app = context.applicationContext
+        if (!enabled) return
+        SessionPrefs.setNativeUserland(app, true)
+        val game = AddedGames.single(app, folder.path) ?: return
+        val scope = java.lang.Long.toUnsignedString(game.appId)
+        val bionic = ComponentsManager.protons(app)
+            .filter { ComponentsManager.bionicTool(it.dir.name) }
+            .maxByOrNull { it.dir.name }
+            ?: run {
+                Log.i(TAG, "no DroidDeck-Bionic installed; Proton pick left to DroidDeck")
+                return
+            }
+        ProtonDefault.requestGame(app, scope, bionic)
     }
 
     /**
