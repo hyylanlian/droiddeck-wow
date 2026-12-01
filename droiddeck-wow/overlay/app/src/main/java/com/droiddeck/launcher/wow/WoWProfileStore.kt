@@ -374,7 +374,9 @@ internal object WoWProfileStore {
 
         fun remove(file: File) {
             val parent = file.parentFile ?: return
-            listOf(file.name, "${file.name}.bak", "${file.name}.old").forEach { name ->
+            // The client also leaves "<name>.old"/"<name>.bak" beside a cache, sometimes dropping the extension.
+            val base = file.nameWithoutExtension
+            listOf(file.name, "$base.bak", "$base.old", "${file.name}.bak", "${file.name}.old").forEach { name ->
                 val candidate = File(parent, name)
                 if (candidate.isFile && candidate.delete()) removed++
             }
