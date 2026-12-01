@@ -109,10 +109,10 @@ object WoWLaunch {
     /** Copies the bundled helper next to the client; the game folder is what the helper scans at start. */
     fun installHelper(context: Context, folder: File) {
         val target = File(folder, WoWPaths.HELPER)
-        val assetHash = context.assets.open(WoWPaths.HELPER).use { digest(it) }
+        val assetHash = digest(gzipAsset(context))
         if (target.isFile && digest(target.inputStream()) == assetHash) return
         val temp = File(folder, "${WoWPaths.HELPER}.tmp")
-        context.assets.open(WoWPaths.HELPER).use { input -> temp.outputStream().use { input.copyTo(it) } }
+        gzipAsset(context).use { input -> temp.outputStream().use { input.copyTo(it) } }
         temp.setReadable(false, false)
         temp.setWritable(false, false)
         temp.setExecutable(false, false)
@@ -125,6 +125,9 @@ object WoWLaunch {
         }
         Log.i(TAG, "installed ${WoWPaths.HELPER} in ${folder.path}")
     }
+
+    private fun gzipAsset(context: Context): java.io.InputStream =
+        java.util.zip.GZIPInputStream(context.assets.open(WoWPaths.HELPER_GZIP))
 
     private fun digest(input: java.io.InputStream): String {
         val hash = MessageDigest.getInstance("SHA-256")
