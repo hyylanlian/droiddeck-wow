@@ -4,7 +4,7 @@
 ARM64 客户端（`wowf` / `_forever_`），用 DroidDeck 自己的 ARM64 Proton + gamescope + DXVK 启动，
 不搬运 Winlator 容器。
 
-DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 27 处带锚点校验的
+DroidDeck 更新很快，因此上游代码一律不改：全部新增代码放在 `overlay/`，上游只做 28 处带锚点校验的
 改动（`anchors.json`），由 `integrate.py` 两阶段应用。上游发版后跑 `update.sh <tag>` 重新嵌入。
 
 ## 目录
