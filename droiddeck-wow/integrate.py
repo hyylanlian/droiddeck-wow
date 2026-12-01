@@ -95,22 +95,26 @@ def test_files():
     ]
 
 
-def tracked_files(upstream):
-    """Paths the upstream checkout itself tracks; None when there is no git metadata."""
+def tracked_files(upstream, pin=""):
+    """Paths the pinned upstream commit tracks; falls back to the checkout's index; None without git."""
     if not os.path.isdir(os.path.join(upstream, ".git")):
         return None
     import subprocess
-    result = subprocess.run(
-        ["git", "-C", upstream, "ls-files", "-z"],
-        capture_output=True, check=False,
-    )
+    if pin:
+        result = subprocess.run(
+            ["git", "-C", upstream, "ls-tree", "-r", "--name-only", "-z", pin],
+            capture_output=True, check=False,
+        )
+        if result.returncode == 0:
+            return set(part.decode("utf-8", "replace") for part in result.stdout.split(b"\0") if part)
+    result = subprocess.run(["git", "-C", upstream, "ls-files", "-z"], capture_output=True, check=False)
     if result.returncode != 0:
         return None
     return set(part.decode("utf-8", "replace") for part in result.stdout.split(b"\0") if part)
 
 
-def validate_overlay(upstream, overwrites, problems):
-    tracked = tracked_files(upstream)
+def validate_overlay(upstream, overwrites, problems, pin=""):
+    tracked = tracked_files(upstream, pin)
     copies = []
     for relative, source in overlay_files() + test_files():
         target = os.path.join(upstream, relative)
@@ -261,7 +265,8 @@ def main(argv):
                 problems.append("checkout tree %s does not match the pinned %s" % (tree, args.expect_tree))
         report["tree_matches_pin"] = tree_ok
 
-        copies = validate_overlay(upstream, set(config.get("overwrites", [])), problems)
+        copies = validate_overlay(upstream, set(config.get("overwrites", [])), problems,
+                                  config.get("upstream", {}).get("commit", ""))
         validate_assets(config.get("assets", []), problems, notes)
         states = []
         for entry in config.get("anchors", []):
