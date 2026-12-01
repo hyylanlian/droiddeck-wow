@@ -6,14 +6,22 @@ import java.io.File
 
 /**
  * Adds the store's own logs to a captured session folder. A session zip otherwise only has what the launcher
- * wrote: `wow-bridge.log` records what the helper did, and `wow-game.log` (plus DXVK's `d3d11.log`/`dxgi.log`)
- * carries what Wine and DXVK printed from inside the game, which is where a failed D3D device explains itself.
+ * wrote: `wow-bridge.log` records what the helper did, `wow-game.log` (plus DXVK's `d3d11.log`/`dxgi.log`)
+ * carries what Wine and DXVK printed from inside the game, and `Config.wtf` shows the graphics cvars the client
+ * actually ran with. Those three are where a failed D3D device explains itself.
  *
  * `wow-login.txt` is never copied: it holds the one-shot session request the helper reads.
  */
 object WoWArtifacts {
     private const val TAG = "WoWArtifacts"
-    private val FILES = listOf(WoWPaths.LOG, "wow-game.log", "d3d11.log", "dxgi.log", "vk.log")
+    private val FILES = listOf(
+        WoWPaths.LOG,
+        "wow-game.log",
+        "d3d11.log",
+        "dxgi.log",
+        "vk.log",
+        "${WoWPaths.FLAVOR}/WTF/Config.wtf",
+    )
 
     fun copyInto(context: Context, dir: File) {
         if (!dir.isDirectory) return
@@ -21,7 +29,8 @@ object WoWArtifacts {
         for (name in FILES) {
             val source = File(folder, name)
             if (!source.isFile) continue
-            runCatching { source.copyTo(File(dir, "game-$name"), overwrite = true) }
+            val target = File(dir, "game-" + name.replace('/', '-'))
+            runCatching { source.copyTo(target, overwrite = true) }
                 .onFailure { Log.w(TAG, "could not copy $name (${it.javaClass.simpleName})") }
         }
     }
