@@ -58,6 +58,39 @@
       "description": "Routes the store's Play path through WoWLaunch.prepare (WTF profile, Config.wtf, identity, browser sign-in)."
     },
     {
+      "file": "app/src/main/java/com/droiddeck/launcher/session/NoSteamLaunch.kt",
+      "op": "replace",
+      "anchor": "    fun enabled(config: GameEnvironment.Config, game: Library.SteamGame): Boolean =\n        scope(game)?.let { GameEnvironment.gameNoSteam(config, it) } == true",
+      "replace": "    fun enabled(config: GameEnvironment.Config, game: Library.SteamGame): Boolean =\n        game.source == com.droiddeck.launcher.stores.Store.WOWINFINITE.id ||\n            scope(game)?.let { GameEnvironment.gameNoSteam(config, it) } == true",
+      "marker": "nosteam-config",
+      "description": "This store's client always starts through droiddeck-proton-run; the Steam path asserts inside steam.exe."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/session/NoSteamLaunch.kt",
+      "op": "replace",
+      "anchor": "    fun enabled(context: Context, game: Library.SteamGame): Boolean =\n        scope(game) != null && runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)",
+      "replace": "    fun enabled(context: Context, game: Library.SteamGame): Boolean =\n        game.source == com.droiddeck.launcher.stores.Store.WOWINFINITE.id ||\n            (scope(game) != null && runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false))",
+      "marker": "nosteam-context",
+      "description": "The context overload is what FrontEndActivity.startGame asks, so it needs the same store rule, not only a written NO_STEAM value."
+    },
+    {
+      "file": "app/src/main/java/com/droiddeck/launcher/session/NoSteamLaunch.kt",
+      "op": "replace",
+      "anchor": "        game.library == Library.ADDED -> added?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf(\"--app\", it.toString()), a.name) } ?: addedCommand(a) }",
+      "replace": "        game.library == Library.ADDED -> added?.let { a ->\n            if (game.source == com.droiddeck.launcher.stores.Store.WOWINFINITE.id) addedCommand(a)\n            else a.steamAppId?.let { Command(PROTON_RUN, listOf(\"--app\", it.toString()), a.name) } ?: addedCommand(a)\n        }",
+      "marker": "nosteam-command",
+      "description": "Even when the entry carries a Steam shortcut id, this store launches its Wine helper (--dir <guestDir> -- <helper>), which opens the browser sign-in."
+    },
+    {
+      "file": "tools/linuxfs/overlay/usr/local/bin/droiddeck-proton-run",
+      "op": "replace",
+      "comment": "#",
+      "anchor": "    available = tools(root)\n    name, why = choose_tool(target.appid, mapping(root), available)",
+      "replace": "    available = tools(root)\n    request = compat()[\"game_requests\"]().get(str(target.appid))\n    picked = None\n    if isinstance(request, dict):\n        picked = next((candidate for candidate, (folder, _command) in available.items()\n                       if os.path.basename(folder) == request.get(\"dir\")), None)\n    if picked:\n        name, why = picked, \"the game's Proton pick\"\n    else:\n        name, why = choose_tool(target.appid, mapping(root), available)",
+      "marker": "proton-run-pick",
+      "description": "Honors DroidDeck's per-game Proton pick (games.json), so the page's Bionic choice is the tool this script actually execs."
+    },
+    {
       "file": "app/src/main/java/com/droiddeck/launcher/runtime/WowAddons.kt",
       "op": "replace",
       "anchor": "        if (game.source != Store.BATTLENET.id) return emptyList()",
