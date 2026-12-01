@@ -9,8 +9,8 @@
   "overwrites": [],
   "assets": [
     {
-      "source": "overlay/app/src/main/assets/wow-session-bridge.exe",
-      "sha256": "9d017253f6209ec20e954c21542aab46fa4eeaa2cb42ed9cec1558cfc5c9b537"
+      "source": "overlay/app/src/main/assets/wow-session-bridge.exe.gz",
+      "sha256": "d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb"
     }
   ],
   "anchors": [
