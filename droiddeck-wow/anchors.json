@@ -186,6 +186,14 @@
     },
     {
       "file": "app/build.gradle",
+      "op": "replace",
+      "anchor": "def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'",
+      "replace": "def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true' && !project.hasProperty('wowBareClone')",
+      "marker": "bare-clone-build",
+      "description": "A bare clone has no prebuilt proot/runtime packs; -PwowBareClone lets the integration CI compile and test without them."
+    },
+    {
+      "file": "app/build.gradle",
       "op": "version",
       "marker": "version",
       "description": "versionCode + 1000, versionName with -wow, so each upstream release installs over the previous integration build."
