@@ -8,11 +8,6 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    env:
-      # A bare clone has none of DroidDeck's prebuilt components (proot, runtime preloads), which only
-      # their own CI produces. Non-CI configuration tolerates that and still compiles every Kotlin source
-      # and runs unit tests; a release APK must be built by the upstream workflow with this overlay applied.
-      GITHUB_ACTIONS: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -35,10 +30,10 @@ jobs:
         run: python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --report
       - name: Compile Kotlin
         working-directory: /tmp/upstream
-        run: ./gradlew -PskipRust=true :app:compileDebugKotlin
+        run: ./gradlew -PskipRust=true -PwowBareClone=true :app:compileDebugKotlin
       - name: Wow unit tests
         working-directory: /tmp/upstream
-        run: ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*'
+        run: ./gradlew -PskipRust=true -PwowBareClone=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
