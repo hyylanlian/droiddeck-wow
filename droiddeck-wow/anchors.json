@@ -99,6 +99,14 @@
       "description": "A launch whose own Proton pick is installed runs that tool, so DroidDeck's seed Proton download is skipped for it."
     },
     {
+      "file": "app/src/main/java/com/droiddeck/launcher/session/SessionArtifacts.kt",
+      "op": "replace",
+      "anchor": "    private fun collectNow(context: Context, dir: File, reason: String, steamArch: String?) {\n        try {",
+      "replace": "    private fun collectNow(context: Context, dir: File, reason: String, steamArch: String?) {\n        try {\n            // The store's helper and the game's own Wine/DXVK output, so a session zip explains a failed launch.\n            com.droiddeck.launcher.wow.WoWArtifacts.copyInto(context, dir)",
+      "marker": "wow-session-artifacts",
+      "description": "Captures wow-bridge.log, wow-game.log and DXVK's logs into the session folder."
+    },
+    {
       "file": "app/src/main/java/com/droiddeck/launcher/runtime/WowAddons.kt",
       "op": "replace",
       "anchor": "        if (game.source != Store.BATTLENET.id) return emptyList()",
