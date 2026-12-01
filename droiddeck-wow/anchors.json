@@ -91,6 +91,14 @@
       "description": "Honors DroidDeck's per-game Proton pick (games.json), so the page's Bionic choice is the tool this script actually execs."
     },
     {
+      "file": "app/src/main/java/com/droiddeck/launcher/SessionActivity.kt",
+      "op": "replace",
+      "anchor": "            val needProton = protonUser && com.droiddeck.launcher.runtime.DesktopCatalog.protonSeedNeeded(this)",
+      "replace": "            // 魔兽无限服 picks its own Proton (DroidDeck-Bionic): when that pick is installed this launch execs it\n            // directly, so the 398 MB seed Proton is not needed for this store.\n            val pickedProton = if (protonUser && program == com.droiddeck.launcher.session.NoSteamLaunch.PROTON_RUN) {\n                intent.getStringExtra(SessionService.EXTRA_GAME_ID)\n                    ?.takeIf { com.droiddeck.launcher.core.GameEnvironment.validScope(it) }\n                    ?.let { gameScope ->\n                        com.droiddeck.launcher.session.ProtonDefault.gameSelectedId(\n                            this, gameScope, com.droiddeck.launcher.session.ComponentsManager.protons(this),\n                        )\n                    }\n            } else null\n            val needProton = protonUser && pickedProton == null &&\n                com.droiddeck.launcher.runtime.DesktopCatalog.protonSeedNeeded(this)",
+      "marker": "bionic-seed-skip",
+      "description": "A launch whose own Proton pick is installed runs that tool, so DroidDeck's seed Proton download is skipped for it."
+    },
+    {
       "file": "app/src/main/java/com/droiddeck/launcher/runtime/WowAddons.kt",
       "op": "replace",
       "anchor": "        if (game.source != Store.BATTLENET.id) return emptyList()",
