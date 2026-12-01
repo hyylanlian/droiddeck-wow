@@ -16,8 +16,12 @@ mkdir -p "$(dirname -- "$output")"
     -c "$bridge_dir/device_id.c" -o "$build_dir/device_id.o"
 "$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
     -c "$bridge_dir/chkstk.S" -o "$build_dir/chkstk.o"
+# Replaces the two ordinal-0 msvcrt imports this sysroot emits; see crt_shim.c.
+"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
+    -c "$bridge_dir/crt_shim.c" -o "$build_dir/crt_shim.o"
 # -mwindows: a console program gets a console window in the Wine desktop that stays in front of the game.
 "$compiler" -municode -mwindows -static -s -Wl,--no-insert-timestamp -Wl,--build-id=none \
     "$build_dir/bridge.o" "$build_dir/protocol.o" "$build_dir/device_id.o" "$build_dir/chkstk.o" \
+    "$build_dir/crt_shim.o" \
     -lws2_32 -lcrypt32 -ladvapi32 -liphlpapi -luser32 -o "$output"
 printf 'Built %s\n' "$output"
