@@ -117,6 +117,8 @@ gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
 - **集成套件仓库 `hyylanlian/droiddeck-wow`**：`build` workflow 在每次推送后克隆 pin 的上游 tag、校验锚点、
   应用 overlay、编译 `:app:compileDebugKotlin` 并运行 `com.droiddeck.launcher.wow.*` 单测
   （36 个测试，0 失败）。用锚点加入的 `-PwowBareClone=true` 跳过上游组件流水线。
+- **下载加速**：`tools/fetch-apk.sh` 用 GitHub API 取 artifact 的预签名 blob，再经 `gh-proxy.com`
+  前缀下载（`TOKEN=... ./tools/fetch-apk.sh hyylanlian/DroidDeck <run-id>`），比直连快且可断点续传。
 - **APK 构建用上游流水线**：把整合后的树推到 `hyylanlian/DroidDeck`（fork）的 `main`，触发上游
   `Build APK` workflow；它负责 proot/runtime/启动器组件的构建与打包。产物 `droiddeck-apk`
   （`Compile and test APK` job 的 artifact）是用上游 testkey 签名的 release APK。
