@@ -112,6 +112,17 @@ gzip sha256 d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb
    `-PwowBareClone=true` 跳过上游组件流水线（proot/runtime 预构建只存在于 DroidDeck 自己的 CI）。
    发布 APK 仍应由上游构建流水线在本 overlay 之上构建（见 `seams.md`），而不是裸克隆。
 
+## GitHub CI
+
+- **集成套件仓库 `hyylanlian/droiddeck-wow`**：`build` workflow 在每次推送后克隆 pin 的上游 tag、校验锚点、
+  应用 overlay、编译 `:app:compileDebugKotlin` 并运行 `com.droiddeck.launcher.wow.*` 单测
+  （36 个测试，0 失败）。用锚点加入的 `-PwowBareClone=true` 跳过上游组件流水线。
+- **APK 构建用上游流水线**：把整合后的树推到 `hyylanlian/DroidDeck`（fork）的 `main`，触发上游
+  `Build APK` workflow；它负责 proot/runtime/启动器组件的构建与打包。产物 `droiddeck-apk`
+  （`Compile and test APK` job 的 artifact）是用上游 testkey 签名的 release APK。
+  fork 里 `sign` job 会因缺少上游 `signing-main` 环境密钥而失败，这与本 overlay 无关；
+  需要真机安装时用该 artifact，或在本仓库配置自己的 keystore 后重新签名。
+
 ## 验证
 
 ```bash
