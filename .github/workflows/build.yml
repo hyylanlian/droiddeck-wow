@@ -22,6 +22,8 @@ jobs:
           tag=$(sed -n 's/^tag=//p' droiddeck-wow/UPSTREAM)
           git clone --depth 1 --branch "$tag" https://github.com/Droid-Deck/DroidDeck.git /tmp/upstream
           git -C /tmp/upstream rev-parse HEAD 'HEAD^{tree}'
+      - name: Initialise submodules
+        run: git -C /tmp/upstream submodule update --init --recursive --depth 1
       - name: Validate anchors
         run: |
           tree=$(sed -n 's/^tree=//p' droiddeck-wow/UPSTREAM)
