@@ -9,7 +9,7 @@
   "overwrites": [],
   "assets": [
     {
-      "source": "overlay/app/src/main/assets/wow-session-bridge.exe.gz",
+      "source": "overlay/app/src/main/assets/wow-session-bridge.bin",
       "sha256": "d85d603feb5c5511ec358395ce0191a72a4143aa372a88e22232346ab0273deb"
     }
   ],
