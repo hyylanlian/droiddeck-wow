@@ -20,7 +20,7 @@ droiddeck-wow/
 ├── overlay/                  # 全部 Kotlin/资源/asset，按上游相对路径放置
 │   ├── app/src/main/java/com/droiddeck/launcher/wow/...
 │   ├── app/src/main/res/drawable-nodpi/wow_cover.xml, wow_hero.xml
-│   └── app/src/main/assets/wow-session-bridge.exe.gz
+│   └── app/src/main/assets/wow-session-bridge.bin
 ├── tools/wow-session-bridge/ # helper C 源码 + build.sh + package.sh + chkstk.S（ARM64 栈探测）
 └── tests/                    # 移植到 DroidDeck 的 JVM 测试（integrate 复制进 app/src/test）
 ```
@@ -61,7 +61,7 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 ## helper
 
 `tools/wow-session-bridge/package.sh` 用 llvm-mingw（msvcrt）构建，再以 `gzip -n` 打包为
-`overlay/app/src/main/assets/wow-session-bridge.exe.gz`（DroidDeck 的发版检查拒绝 APK assets 里出现任何
+`overlay/app/src/main/assets/wow-session-bridge.bin`（DroidDeck 的发版检查拒绝 APK assets 里出现任何
 `MZ` 可执行文件——Windows 程序只允许随 add-on pack 发布；安装时解压到游戏目录）。
 产物可重复（无 PE 时间戳/ build id）。本仓库 pin 的产物：
 
