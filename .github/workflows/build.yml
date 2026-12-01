@@ -28,6 +28,9 @@ jobs:
           python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --check --expect-tree "$tree"
       - name: Apply overlay
         run: python3 droiddeck-wow/integrate.py --upstream-dir /tmp/upstream --report
+      - name: Build add-on packs
+        working-directory: /tmp/upstream
+        run: bash tools/packs/build.sh app/build/packs
       - name: Wow unit tests
         working-directory: /tmp/upstream
         run: ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*'
