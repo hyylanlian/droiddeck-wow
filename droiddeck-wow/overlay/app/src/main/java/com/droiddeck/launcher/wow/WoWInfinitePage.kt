@@ -327,7 +327,7 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             Text("会话桥日志：${File(current, WoWPaths.LOG).path}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("游戏日志：${File(current, "${WoWPaths.FLAVOR}/Logs").path}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // What decides between the direct Proton launch and DroidDeck's Steam path; see 会话桥日志 for the rest.
-            val listed = AddedGames.single(current.path)
+            val listed = AddedGames.single(ctx, current.path)
             val scopeId = listed?.let { java.lang.Long.toUnsignedString(it.appId) }
             val noSteam = scopeId?.let { id -> GameEnvironment.gameNoSteam(GameEnvironmentStore.read(ctx), id) }
             val bionicTool = ComponentsManager.protons(ctx)
