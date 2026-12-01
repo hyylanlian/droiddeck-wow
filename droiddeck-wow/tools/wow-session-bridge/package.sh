@@ -10,7 +10,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 bash "$dir/build.sh" "$compiler" "$work/wow-session-bridge.exe"
 mkdir -p "$suite/overlay/app/src/main/assets"
-gzip -nc "$work/wow-session-bridge.exe" > "$suite/overlay/app/src/main/assets/wow-session-bridge.exe.gz"
-sha=$(sha256sum "$suite/overlay/app/src/main/assets/wow-session-bridge.exe.gz" | cut -d' ' -f1)
+gzip -nc "$work/wow-session-bridge.exe" > "$suite/overlay/app/src/main/assets/wow-session-bridge.bin"
+sha=$(sha256sum "$suite/overlay/app/src/main/assets/wow-session-bridge.bin" | cut -d' ' -f1)
 printf 'packaged %s\nsha256 %s\n\nUpdate anchors.json (assets[0].sha256) and UPSTREAM (helper_sha256) with this value.\n' \
-    "$suite/overlay/app/src/main/assets/wow-session-bridge.exe.gz" "$sha"
+    "$suite/overlay/app/src/main/assets/wow-session-bridge.bin" "$sha"
