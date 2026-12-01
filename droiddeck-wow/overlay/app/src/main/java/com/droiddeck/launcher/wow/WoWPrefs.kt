@@ -15,6 +15,8 @@ object WoWPrefs {
     const val BROWSER_LOGIN = "browser_login"
     const val PERF_MODE = "perf_mode"
     const val INSTALL_ROOT = "install_root"
+    const val ADOPTED_FOLDER = "adopted_folder"
+    const val BIONIC = "bionic"
 
     fun region(context: Context): WoWRegion =
         WoWRegion.of(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(REGION, null))
@@ -56,6 +58,26 @@ object WoWPrefs {
 
     fun setInstallRoot(context: Context, path: String) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(INSTALL_ROOT, path).apply()
+    }
+
+    /**
+     * The folder the player pointed the store at, possibly outside the store roots (phone storage, SD card);
+     * null means the game lives wherever [com.droiddeck.launcher.stores.StoreInstallRoot] put it.
+     */
+    fun adoptedFolder(context: Context): String? =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(ADOPTED_FOLDER, null)
+
+    fun setAdoptedFolder(context: Context, path: String?) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .apply { if (path == null) remove(ADOPTED_FOLDER) else putString(ADOPTED_FOLDER, path) }.apply()
+    }
+
+    /** Prefer an installed `DroidDeck-Bionic` Proton: the client is an ARM64 Windows build, so no proot is needed. */
+    fun bionic(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(BIONIC, true)
+
+    fun setBionic(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(BIONIC, enabled).apply()
     }
 }
 
