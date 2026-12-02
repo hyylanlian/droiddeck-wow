@@ -5,4 +5,4 @@ date=2026-11-25
 mirror=https://gh-proxy.com/https://github.com
 repo=Droid-Deck/DroidDeck.git
 helper=app/src/main/assets/wow-session-bridge.bin
-helper_sha256=300c17f1b881f1f7335fca9d8a78515f7912b32790f9566822707b838f734d70
+helper_sha256=48d05ed2f78ed9e997a1cf297f39b52673c7060775222d29b6a27aa23dbe2c82
