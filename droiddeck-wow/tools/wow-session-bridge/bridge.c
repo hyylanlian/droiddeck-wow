@@ -26,6 +26,12 @@
 #include "device_id.h"
 #include "protocol.h"
 
+/* Pure-ARM64 DXVK embedded by dxvk_blob.S. */
+extern const unsigned char dxgi_dll_image[];
+extern const unsigned char dxgi_dll_image_end[];
+extern const unsigned char d3d11_dll_image[];
+extern const unsigned char d3d11_dll_image_end[];
+
 #define PATH_CHARS 32768
 #define IDENTITY_LIMIT 4096
 
@@ -824,77 +830,53 @@ static void fix_dll_path(void) {
     log_env("WINEDLLPATH");
 }
 
-/* The prefix's system32 links usually point at the tool's ARM64 DXVK, but a prefix touched by another Proton can
- * still hold Wine's builtin, which the client rejects ("dx11:false", then "No suitable gpu found"). Put the tool's
- * native DXVK there explicitly; Wine's builtin remains reachable through WINEDLLPATH as the fallback. */
-static void install_dxvk_arm64(const WCHAR *directory) {
+/* The Proton's aarch64 DXVK is ARM64EC; a pure ARM64 game rejects it. The helper carries its own pure-ARM64
+ * DXVK and writes it into the prefix's system32, so the client loads a real D3D11 implementation. */
+static void install_bundled_dxvk(void) {
     char prefix[PATH_CHARS];
-    if (!GetEnvironmentVariableA("WINEPREFIX", prefix, sizeof(prefix))) return;
+    if (!GetEnvironmentVariableA("WINEPREFIX", prefix, sizeof(prefix))) {
+        log_bridge("launch: bundled DXVK skipped: WINEPREFIX is not set");
+        return;
+    }
     char sys_a[PATH_CHARS + 64];
     snprintf(sys_a, sizeof(sys_a), "%s/drive_c/windows/system32", prefix);
     WCHAR sys[PATH_CHARS];
     if (!wide_from_path(sys_a, sys)) return;
-    static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        WCHAR src[PATH_CHARS] = {0};
-        /* The app unpacks the bundled pure-ARM64 DXVK next to the helper; the Proton's aarch64 DXVK is ARM64EC. */
-        WCHAR bundled_dir[PATH_CHARS], bundled[PATH_CHARS];
-        WORD bundled_machine = 0;
-        if (join_path(bundled_dir, PATH_CHARS, directory, L"wow-dxvk") &&
-            join_path(bundled, PATH_CHARS, bundled_dir, names[i]) &&
-            pe_machine_of(bundled, &bundled_machine) &&
-            (bundled_machine == 0xaa64 || bundled_machine == 0xa64e))
-            copy_text(src, PATH_CHARS, bundled);
-        char tools[2048];
-        if (!src[0] && GetEnvironmentVariableA("STEAM_COMPAT_TOOL_PATHS", tools, sizeof(tools))) {
-            for (char *part = tools; part && *part;) {
-                char *end = strchr(part, ':');
-                if (!end) end = strchr(part, ';');
-                size_t len = end ? (size_t)(end - part) : strlen(part);
-                if (len && len < 900) {
-                    char cand[PATH_CHARS + 128], android[PATH_CHARS + 320];
-                    snprintf(cand, sizeof(cand), "%.*s/files/lib/wine/dxvk/aarch64-windows", (int)len, part);
-                    guest_path_to_android(cand, android, sizeof(android));
-                    WCHAR wide[PATH_CHARS], file[PATH_CHARS];
-                    WORD machine = 0;
-                    if (wide_from_path(android, wide) && join_path(file, PATH_CHARS, wide, names[i]) &&
-                        pe_machine_of(file, &machine) && (machine == 0xaa64 || machine == 0xa64e)) {
-                        copy_text(src, PATH_CHARS, file);
-                        break;
-                    }
-                }
-                part = end ? end + 1 : NULL;
-            }
-        }
-        if (!src[0]) continue;
+    struct { const WCHAR *name; const unsigned char *data; const unsigned char *end; } files[] = {
+        {L"dxgi.dll", dxgi_dll_image, dxgi_dll_image_end},
+        {L"d3d11.dll", d3d11_dll_image, d3d11_dll_image_end},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         WCHAR dst[PATH_CHARS];
-        if (!join_path(dst, PATH_CHARS, sys, names[i])) continue;
-        WORD machine = 0;
-        LARGE_INTEGER have = {0}, file_size = {0};
-        HANDLE f;
-        /* An existing ARM64 file of the same size is already this DXVK; Wine's builtin has another size. */
-        if (pe_machine_of(dst, &machine) && (machine == 0xaa64 || machine == 0xa64e)) {
-            if ((f = CreateFileW(dst, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)) != INVALID_HANDLE_VALUE) {
-                GetFileSizeEx(f, &have);
-                CloseHandle(f);
-            }
-            if ((f = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)) !=
-                INVALID_HANDLE_VALUE) {
-                GetFileSizeEx(f, &file_size);
-                CloseHandle(f);
-            }
-            if (have.QuadPart && have.QuadPart == file_size.QuadPart) {
-                log_wide("launch: ARM64 DXVK already in system32: ", dst);
-                continue;
-            }
+        if (!join_path(dst, PATH_CHARS, sys, files[i].name)) continue;
+        LONGLONG want = (LONGLONG)(files[i].end - files[i].data);
+        LARGE_INTEGER have = {0};
+        HANDLE f = CreateFileW(dst, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            GetFileSizeEx(f, &have);
+            CloseHandle(f);
+        }
+        if (have.QuadPart == want) {
+            log_wide("launch: embedded ARM64 DXVK already in system32: ", dst);
+            continue;
         }
         DeleteFileW(dst);
-        if (CopyFileW(src, dst, FALSE)) {
-            log_wide("launch: ARM64 DXVK installed in system32: ", dst);
+        f = CreateFileW(dst, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f == INVALID_HANDLE_VALUE) {
+            char line[PATH_CHARS + 96];
+            snprintf(line, sizeof(line), "launch: cannot write bundled DXVK (%lu)", (unsigned long)GetLastError());
+            log_bridge(line);
+            continue;
+        }
+        DWORD wrote = 0;
+        BOOL ok = WriteFile(f, files[i].data, (DWORD)want, &wrote, NULL) && wrote == (DWORD)want;
+        CloseHandle(f);
+        if (ok) {
+            log_wide("launch: embedded ARM64 DXVK installed in system32: ", dst);
         } else {
             char line[PATH_CHARS + 96];
-            snprintf(line, sizeof(line), "launch: cannot install ARM64 DXVK (%lu)", (unsigned long)GetLastError());
+            snprintf(line, sizeof(line), "launch: bundled DXVK write failed (%lu)", (unsigned long)GetLastError());
             log_bridge(line);
         }
     }
@@ -1131,7 +1113,7 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     }
     probe_builtins();
     patch_builtin_dxgi();
-    install_dxvk_arm64(directory);
+    install_bundled_dxvk();
     /* Only when no usable ARM64 DXVK landed in system32 does WINEDLLPATH need to point at Wine's builtins; while
        DXVK is there, leaving it unset keeps the native override resolving to system32. */
     if (dxvk_unusable_in_arm64()) fix_dll_path();
