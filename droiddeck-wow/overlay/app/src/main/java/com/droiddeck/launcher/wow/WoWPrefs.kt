@@ -4,6 +4,20 @@ import android.content.Context
 import java.util.Locale
 
 /**
+ * The single `DXVK_CONFIG` value the store writes: the cooling profile first, then the frame-rate cap when one is
+ * set. Null means the key is removed. No Android types here so the JVM unit tests can pin the exact string.
+ */
+internal fun dxvkConfig(cooling: Boolean, frameCap: Int): String? {
+    val parts = mutableListOf<String>()
+    if (cooling) {
+        parts += "dxvk.cachedDynamicResources=c"
+        parts += "dxvk.maxFrameLatency=1"
+    }
+    if (frameCap > 0) parts += "dxgi.maxFrameRate=$frameCap"
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(",")
+}
+
+/**
  * The store's own settings. Only plain choices live here: tokens are never written to preferences, game files
  * or arguments, and `wow-login.txt`/`wow-identity.txt` are per-launch files in the game folder.
  */
@@ -12,6 +26,8 @@ object WoWPrefs {
 
     const val REGION = "region"
     const val RESOLUTION = "resolution"
+    const val FRAME_CAP = "frame_cap"
+    const val DXVK_OWN = "dxvk_own"
     const val BROWSER_LOGIN = "browser_login"
     const val PERF_MODE = "perf_mode"
     const val INSTALL_ROOT = "install_root"
@@ -32,6 +48,29 @@ object WoWPrefs {
 
     fun setResolution(context: Context, resolution: WoWResolution) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(RESOLUTION, resolution.size).apply()
+    }
+
+    /** The DXVK frame-rate cap the store writes; 0 means no cap. */
+    fun frameCap(context: Context): Int =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(FRAME_CAP, 60)
+
+    fun setFrameCap(context: Context, fps: Int) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(FRAME_CAP, fps).apply()
+    }
+
+    /** The `DXVK_CONFIG` value this store last wrote, so a value the player edited is never overwritten. */
+    fun dxvkOwn(context: Context): String? =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(DXVK_OWN, null)
+
+    fun setDxvkOwn(context: Context, value: String?) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .apply { if (value == null) remove(DXVK_OWN) else putString(DXVK_OWN, value) }.apply()
+    }
+
+    /** The panel's own landscape size, for the experimental "native" render size. */
+    fun nativeResolution(context: Context): String {
+        val metrics = context.resources.displayMetrics
+        return "${maxOf(metrics.widthPixels, metrics.heightPixels)}x${minOf(metrics.widthPixels, metrics.heightPixels)}"
     }
 
     fun browserLogin(context: Context): Boolean =
@@ -121,12 +160,17 @@ enum class WoWRegion(val patchRegion: String, val portal: String, val label: Str
     }
 }
 
-/** 16:9 render sizes written to both resolution cvars; the container is sized to match. */
+/** Render sizes written to both resolution cvars; the container is sized to match. */
 enum class WoWResolution(val size: String, val label: String, val experimental: Boolean) {
+    NATIVE("native", "原生", true),
     P720("1280x720", "720p", false),
     P900("1600x900", "900p", false),
     P1080("1920x1080", "1080p", false),
     P1440("2560x1440", "1440p", true);
+
+    /** The `WxH` written to Config.wtf; "native" resolves to the panel's landscape size. */
+    fun actualSize(context: Context): String =
+        if (this == NATIVE) WoWPrefs.nativeResolution(context) else size
 
     companion object {
         fun of(size: String?): WoWResolution? = entries.firstOrNull { it.size == size }

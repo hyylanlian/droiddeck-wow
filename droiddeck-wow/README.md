@@ -68,7 +68,7 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 6dbdabe10b959b8814f43ab79e46576c29c9d0d8e76a7328964144c918c4ff89
+gzip sha256 31b0e74bbabcd4e3e5819abed283d7725d5c9086fd149dac34edebe84ca2dd13
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
@@ -81,7 +81,7 @@ gzip sha256 6dbdabe10b959b8814f43ab79e46576c29c9d0d8e76a7328964144c918c4ff89
 `dx11:false`。因此 helper 直接**内置** MSYS2 `clangarm64` 的 **DXVK 3.1.1**（`coff-arm64`）：
 
 - 源文件：`tools/wow-session-bridge/dxvk/{dxgi,d3d11}.dll`，由 `dxvk_blob.S` 以 `.incbin` 编进 helper
-  （许可证同目录 `LICENSE`）；
+  （许可证同目录 `LICENSE`；`overlay/app/src/main/assets/wow-dxvk-LICENSE.txt` 是同一文本，随 APK 发布）；
 - 每次启动时 helper 把它们写入 `<prefix>/drive_c/windows/system32/`（大小相同就跳过），并把 prefix 的
   `HKCU\Software\Wine\DllOverrides` 的 `dxgi`/`d3d11` 设为 `native,builtin`；
 - 只有写不进去时，才回退 Wine 的 wined3d（并把启动目录/system32 里 machine type 不对的
@@ -113,11 +113,12 @@ unimplemented stub 并让进程 abort（真机日志：`Call from ... to unimple
 | 启动 | `StoreLaunch.prepare` 路由到 `WoWLaunch.prepare`：WTF 方案恢复 → Config.wtf → 身份 → helper → 浏览器 SSO；`NoSteamLaunch` 对本商店固定走 `droiddeck-proton-run`，不经过 Steam（`steam.exe` 断言 `steamclient_main.c:375` 即由此而来） |
 | 定位已有文件 | 可选手机存储/SD 卡里任意可写、能映射进 Wine 的目录（`.build.info` + `Data/` + `_forever_/Wow-ARM64.exe`）：注册 `AddedExes` 条目与 `wow_forever/adopted_folder`；`/storage/emulated/0/...` 由 `guestPath` 映射成 `/root/Storage/...`，其他卡先 `bindFolder`；卸载只移除注册、保留文件 |
 | 运行模式 | 默认 `DroidDeck-Bionic`（`SessionPrefs.nativeUserland=true`，无 proot）：`WoWLaunch.ensureBionic` 写本游戏的 Proton pick，`droiddeck-proton-run` 读 `games.json` 的 `dir` 并用该工具启动；该 pick 已安装时 `SessionActivity` 跳过 DroidDeck 的种子 Proton（`Proton Experimental (ARM64)`，约 398 MB）下载，未安装 Bionic 时页面提示去「组件」页安装（该列表只在「Run without proot」开启时提供 Bionic） |
-| 登录 | 浏览器 SSO + loopback bridge（`WoWAuth` + `WoWLoginActivity`），国际服/国服 host，`platform="WinA"`；不保存密码，不清理共用 WebView 的 Cookie |
-| 区域/分辨率 | `Config.wtf` 强制 `gxApi/agentUID/portal/gxFullscreenResolution/gxWindowedResolution`；国服强制 zhCN |
+| 登录 | 浏览器 SSO + loopback bridge（`WoWAuth` + `WoWLoginActivity`），国际服/国服 host，`platform="WinA"`；不保存密码，不清理共用 WebView 的 Cookie；token 已写入注册表但启动失败时，helper 用 `-launcherlogin -uid wowf -d3d11` 重试并在该次启动结束后清掉 token |
+| 区域/分辨率 | `Config.wtf` 强制 `gxApi/agentUID/portal/gxFullscreenResolution/gxWindowedResolution`；国服强制 zhCN；分辨率可选「原生」（面板实际像素，实验性） |
 | WTF 方案 | `WoWProfileStore`：快照/切换/journal 恢复/路径穿越防护/插件集合；启动前 `applyLaunchPolicy` |
 | 插件 | 复用 DroidDeck Addons 标签（`WowAddons.targets` 识别 `_forever_/Interface/AddOns`），安装后按方案重放 `.toc.disabled` |
-| 环境 | 每游戏 `PROTON_NO_NTSYNC=1`、`WINEESYNC=0`、`MESA_VK_WSI_PRESENT_MODE=mailbox`、`PULSE_LATENCY_MSEC=144`、`GAMENATIVE_HOSTNAME=<身份>`；散热优先追加 DXVK 缓存/帧队列；不覆盖玩家自己改过的键 |
+| 环境 | 每游戏 `PROTON_NO_NTSYNC=1`、`WINEESYNC=0`、`MESA_VK_WSI_PRESENT_MODE=mailbox`、`PULSE_LATENCY_MSEC=144`、`GAMENATIVE_HOSTNAME=<身份>`；散热优先追加 DXVK 缓存/帧队列；帧率上限写 `dxgi.maxFrameRate`；不覆盖玩家自己改过的键 |
+| 诊断 | 页面「导出诊断 ZIP」打包 `wow-bridge.log`、`wow-d3dprobe.txt`、`wow-env.txt`、两份 DXVK 日志、`gx.log` 末尾 2 MiB 与 `Config.wtf`；不含 `wow-login.txt`/`wow-identity.txt`/WTF |
 | 自动组件 | `WinCompSources.forGame` 对魔兽无限服返回空：原生 ARM64 客户端不需要 VC++/DirectX |
 | Steam 快捷方式 | 不发布魔兽无限服快捷方式（否则绕过 `prepare`，SSO 未准备） |
 | 自更新 | `UpdateWatch` 在本构建禁用，更新只走 `update.sh` |
@@ -143,7 +144,7 @@ unimplemented stub 并让进程 abort（真机日志：`Call from ... to unimple
 
 - **集成套件仓库 `hyylanlian/droiddeck-wow`**：`build` workflow 在每次推送后克隆 pin 的上游 tag、校验锚点、
   应用 overlay、编译 `:app:compileDebugKotlin` 并运行 `com.droiddeck.launcher.wow.*` 单测
-  （36 个测试，0 失败）。用锚点加入的 `-PwowBareClone=true` 跳过上游组件流水线。
+  （43 个测试，0 失败）。用锚点加入的 `-PwowBareClone=true` 跳过上游组件流水线。
 - **下载加速**：`tools/fetch-apk.sh` 用 GitHub API 取 artifact 的预签名 blob，再经 `gh-proxy.com`
   前缀下载（`TOKEN=... ./tools/fetch-apk.sh hyylanlian/DroidDeck <run-id>`），比直连快且可断点续传。
 - **APK 构建用上游流水线**：把整合后的树推到 `hyylanlian/DroidDeck`（fork）的 `main`，触发上游
@@ -160,6 +161,7 @@ python3 integrate.py --upstream-dir <checkout> --check --expect-tree <tree>
 python3 integrate.py --upstream-dir <checkout> --report
 (cd <checkout> && ./gradlew -PskipRust=true :app:compileDebugKotlin)
 (cd <checkout> && ./gradlew -PskipRust=true :app:testDebugUnitTest --tests 'com.droiddeck.launcher.wow.*')
+bash tools/wow-session-bridge/verify.sh <aarch64-w64-mingw32-clang>   # 可重复性 + coff-arm64 + 无序号 0 导入
 bash tools/wow-session-bridge/package.sh <aarch64-w64-mingw32-clang>   # 构建 + gzip + 打印新 sha256
 ```
 

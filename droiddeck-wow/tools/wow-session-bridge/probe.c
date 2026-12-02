@@ -1,6 +1,7 @@
 /* Prints what this Wine's DXGI/D3D11 report, so a failed client device creation can be compared against the same
  * checks done by hand. d3d11 and dxgi are loaded by name: no import library, and the probe runs in the game's own
- * prefix. */
+ * prefix. Only the adapter, output and device checks run here; the swapchain is the client's (and DXVK's) job, and
+ * a throwaway swapchain on this Wine reports failures the game itself does not hit. */
 #include <stdio.h>
 #include <windows.h>
 
@@ -19,30 +20,6 @@ typedef struct {
     LUID AdapterLuid;
 } adapter_desc;
 
-typedef struct {
-    UINT Width, Height;
-    struct { UINT Numerator, Denominator; } RefreshRate;
-    UINT Format, ScanlineOrdering;
-} dxgi_mode;
-
-typedef struct { UINT Count, Quality; } dxgi_sample;
-
-typedef struct {
-    dxgi_mode BufferDesc;
-    dxgi_sample SampleDesc;
-    UINT BufferUsage;
-    UINT BufferCount;
-    HWND OutputWindow;
-    BOOL Windowed;
-    UINT SwapEffect;
-    UINT Flags;
-} swap_desc;
-
-typedef HRESULT(WINAPI *create_swap_fn)(void *adapter, int driver_type, HMODULE software, UINT flags,
-                                        const UINT *feature_levels, UINT feature_level_count, UINT sdk_version,
-                                        const swap_desc *desc, void **swapchain, void **device, UINT *feature_level,
-                                        void **context);
-typedef HRESULT(WINAPI *factory_swap_fn)(void *factory, void *device, swap_desc *desc, void **swapchain);
 typedef HRESULT(WINAPI *enum_outputs_fn)(void *adapter, UINT index, void **output);
 typedef HRESULT(WINAPI *output_desc_fn)(void *output, void *desc);
 
@@ -67,57 +44,6 @@ static void attempt(create_device_fn create, void *adapter, const char *label, U
                         : E_FAIL;
     printf("%s flags=0x%x fl=0x%x hr=0x%08lx got=0x%x device=%p\n", label, flags, level, (unsigned long)hr, got,
            device);
-}
-
-static void attempt_swap(create_swap_fn create, HWND window, const char *label, UINT flags, UINT format, UINT effect,
-                         UINT count) {
-    swap_desc desc;
-    memset(&desc, 0, sizeof(desc));
-    desc.BufferDesc.Width = 64;
-    desc.BufferDesc.Height = 64;
-    desc.BufferDesc.RefreshRate.Numerator = 60;
-    desc.BufferDesc.RefreshRate.Denominator = 1;
-    desc.BufferDesc.Format = format;
-    desc.SampleDesc.Count = 1;
-    desc.BufferUsage = 0x20; /* DXGI_USAGE_RENDER_TARGET_OUTPUT */
-    desc.BufferCount = count;
-    desc.OutputWindow = window;
-    desc.Windowed = TRUE;
-    desc.SwapEffect = effect;
-    void *swapchain = NULL, *device = NULL, *context = NULL;
-    UINT got = 0, level = 0xb000;
-    HRESULT hr = create ? create(NULL, 1 /*HARDWARE*/, NULL, flags, &level, 1, 7, &desc, &swapchain, &device, &got,
-                                 &context)
-                        : E_FAIL;
-    printf("%s flags=0x%x fmt=%u effect=%u hr=0x%08lx got=0x%x swapchain=%p device=%p\n", label, flags, format,
-           effect, (unsigned long)hr, got, swapchain, device);
-}
-
-static void attempt_factory_swap(create_device_fn create, factory_swap_fn factory_swap, void *factory, HWND window,
-                                 const char *label, UINT format, UINT effect, UINT count) {
-    void *device = NULL, *context = NULL;
-    UINT got = 0, level = 0xb000;
-    HRESULT hr = create ? create(NULL, 1 /*HARDWARE*/, NULL, 0, &level, 1, 7, &device, &got, &context) : E_FAIL;
-    if (FAILED(hr) || !factory_swap) {
-        printf("%s device hr=0x%08lx\n", label, (unsigned long)hr);
-        return;
-    }
-    swap_desc desc;
-    memset(&desc, 0, sizeof(desc));
-    desc.BufferDesc.Width = 64;
-    desc.BufferDesc.Height = 64;
-    desc.BufferDesc.RefreshRate.Numerator = 60;
-    desc.BufferDesc.RefreshRate.Denominator = 1;
-    desc.BufferDesc.Format = format;
-    desc.SampleDesc.Count = 1;
-    desc.BufferUsage = 0x20;
-    desc.BufferCount = count;
-    desc.OutputWindow = window;
-    desc.Windowed = TRUE;
-    desc.SwapEffect = effect;
-    void *swapchain = NULL;
-    hr = factory_swap(factory, device, &desc, &swapchain);
-    printf("%s hr=0x%08lx swapchain=%p\n", label, (unsigned long)hr, swapchain);
 }
 
 static LRESULT CALLBACK probe_window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -196,13 +122,5 @@ int main(void) {
     attempt(create, NULL, "device(single-threaded)", 0x2, 0xb000);
     attempt(create, NULL, "device(video-support)", 0x800, 0xb000);
     attempt(create, NULL, "device(11_1)", 0, 0xb100);
-    create_swap_fn create_swap =
-        d3d11 ? (create_swap_fn)(void *)GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain") : NULL;
-    factory_swap_fn factory_swap = factory ? (factory_swap_fn)slot(factory, 10) : NULL;
-    attempt_swap(create_swap, window, "swapchain(discard,rgba)", 0, 28, 0, 2);
-    attempt_swap(create_swap, window, "swapchain(discard,bgra)", 0, 87, 0, 2);
-    attempt_swap(create_swap, window, "swapchain(flip-discard,bgra)", 0, 87, 4, 2);
-    attempt_swap(create_swap, window, "swapchain(video,bgra)", 0x800, 87, 0, 2);
-    attempt_factory_swap(create, factory_swap, factory, window, "factory swapchain(discard,rgba)", 28, 0, 2);
     return 0;
 }

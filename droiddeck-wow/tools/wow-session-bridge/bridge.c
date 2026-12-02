@@ -238,6 +238,17 @@ static int write_game_account(HKEY key, const char *account, DWORD length) {
                           (DWORD)region_length + 1) == 0;
 }
 
+/* Drops the launcher token and its timestamp after the launch they were stored for. */
+static void clear_session_token(void) {
+    HKEY key = NULL;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER,
+        "Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\WoW", 0, KEY_SET_VALUE, &key)) return;
+    remove_value(key, "WEB_TOKEN");
+    remove_value(key, "ACCOUNT_TS");
+    RegFlushKey(key);
+    RegCloseKey(key);
+}
+
 static int no_login_file(const WCHAR *directory) {
     WCHAR path[PATH_CHARS];
     if (!join_path(path, PATH_CHARS, directory, L"login.txt")) return 0;
@@ -1171,9 +1182,11 @@ static int run_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *const
 
 /* ---- Session handoff ---------------------------------------------------------------------------------------- */
 
-/* Returns 1 when the game was started and has exited, 0 when nothing was started (the caller may launch direct). */
+/* Returns 1 when the game was started and has exited, 0 when nothing was started (the caller may launch direct).
+ * `session_ready` is set once the token belongs to this launch, even if starting the game then fails: the caller
+ * can retry with the launcher-login arguments instead of dropping the token. */
 static int handoff(const WCHAR *request_path, const WCHAR *game, const WCHAR *directory, const WCHAR *login_dir,
-                   const WCHAR *const *args, int arg_count) {
+                   const WCHAR *const *args, int arg_count, int *session_ready) {
     unsigned short port = 0;
     BYTE nonce[BRIDGE_NONCE_SIZE] = {0}, client_proof[32] = {0};
     BYTE server_proof[32] = {0}, received_proof[32] = {0};
@@ -1189,6 +1202,7 @@ static int handoff(const WCHAR *request_path, const WCHAR *game, const WCHAR *di
     PROCESS_INFORMATION child = {0};
     int result = 2, winsock_started = 0, mutex_owned = 0, authenticated = 0, owns_token = 0, started = 0;
 
+    if (session_ready) *session_ready = 0;
     if (!read_config(request_path, &port, nonce)) {
         log_bridge("session: no readable wow-login.txt");
         goto done;
@@ -1268,6 +1282,8 @@ static int handoff(const WCHAR *request_path, const WCHAR *game, const WCHAR *di
     if (RegSetValueExA(key, "ACCOUNT_TS", 0, REG_SZ,
                        (BYTE *)timestamp, (DWORD)strlen(timestamp) + 1) ||
         !write_game_account(key, account, account_size) || RegFlushKey(key)) goto done;
+    if (session_ready) *session_ready = 1;
+    log_bridge("session: token stored");
 
     result = 12;
     /* No handles or credentials from the transport are inherited by the game. */
@@ -1294,7 +1310,10 @@ done:
         LocalFree(protected_token.pbData);
     }
     if (key) {
-        if (owns_token) {
+        /* A stored token the caller is about to retry with must survive this cleanup; it clears it after that
+         * launch, so a token still cannot outlive the launch it was issued for. */
+        int keep_for_retry = session_ready && *session_ready && !started;
+        if (owns_token && !keep_for_retry) {
             remove_value(key, "WEB_TOKEN");
             remove_value(key, "ACCOUNT_TS");
             RegFlushKey(key);
@@ -1328,7 +1347,7 @@ static int compatibility_mode(int argc, WCHAR **argv) {
     if (count > 64) return 2;
     for (int i = 0; i < count; i++) args[i] = argv[i + 3];
     log_bridge("compatibility request mode");
-    return handoff(argv[1], argv[2], directory, directory, args, count) ? 0 : 2;
+    return handoff(argv[1], argv[2], directory, directory, args, count, NULL) ? 0 : 2;
 }
 
 int wmain(int argc, WCHAR **argv) {
@@ -1356,10 +1375,17 @@ int wmain(int argc, WCHAR **argv) {
 
     if (file_exists(login_path)) {
         const WCHAR *session_args[] = {L"-launcherlogin", L"-uid", L"wowf", L"-d3d11"};
+        int ready = 0;
         if (!no_login_file(flavor_dir)) {
             log_bridge("session: login.txt present; skipping the browser session");
-        } else if (handoff(login_path, game_exe, flavor_dir, flavor_dir, session_args, 4)) {
+        } else if (handoff(login_path, game_exe, flavor_dir, flavor_dir, session_args, 4, &ready)) {
             return 0;
+        } else if (ready) {
+            log_bridge("session: token stored; retrying with the launcher login");
+            int launched = run_game(game_exe, flavor_dir, session_args, 4);
+            /* The token was stored for this retry: clear it when that launch ends, success or not. */
+            clear_session_token();
+            return launched ? 0 : 2;
         } else {
             log_bridge("session: handoff unavailable; starting without one");
         }

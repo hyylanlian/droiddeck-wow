@@ -58,9 +58,9 @@ object WoWConfig {
     /**
      * Creates `.flavor.info` and Config.wtf when missing, then forces the keys the client must not decide:
      * `gxApi`, `agentUID`, the region portal and both resolutions; the CN build additionally gets zhCN text and
-     * audio, because it carries no other locale's data.
+     * audio, because it carries no other locale's data. `size` is the resolved `WxH` ([WoWResolution.actualSize]).
      */
-    fun ensureGameConfig(root: File, region: WoWRegion, resolution: WoWResolution) {
+    fun ensureGameConfig(root: File, region: WoWRegion, size: String) {
         val flavorDir = WoWPaths.flavorDir(root)
         flavorDir.mkdirs()
         val flavorInfo = File(flavorDir, ".flavor.info")
@@ -93,7 +93,7 @@ object WoWConfig {
             forced["textLocale"] = defaults.getValue("textLocale")
             forced["audioLocale"] = defaults.getValue("audioLocale")
         }
-        RESOLUTION_KEYS.forEach { forced[it] = "\"${resolution.size}\"" }
+        RESOLUTION_KEYS.forEach { forced[it] = "\"$size\"" }
 
         val forcedLines = forced.map { (key, value) -> "SET $key $value" }
         val original = runCatching { configWtf.readLines() }.getOrElse {

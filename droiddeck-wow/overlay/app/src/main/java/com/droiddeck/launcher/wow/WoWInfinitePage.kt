@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.wow
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,7 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
     var check by remember { mutableStateOf<WoWClientDownloader.VersionCheckResult?>(null) }
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<PageDialog?>(null) }
     val auth by WoWAuth.ui.collectAsState()
 
@@ -188,6 +190,7 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             }
         }
         message?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+        notice?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         when (val state = auth) {
             is WoWAuth.Ui.Failed -> Text("浏览器登录：${state.text}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
             is WoWAuth.Ui.Waiting -> Text("浏览器登录：${state.text}", fontSize = 12.sp)
@@ -235,6 +238,7 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                 }
             }
         }
+        Text("原生：" + WoWPrefs.nativeResolution(ctx), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Section("性能")
         ChoiceRow(
@@ -249,6 +253,20 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             }
         }
         Text("散热优先会缓存 DXVK 动态资源并缩短帧队列；标准模式保持默认。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        Section("帧率上限")
+        ChoiceRow(
+            listOf("0" to "关闭", "60" to "60", "90" to "90", "120" to "120"),
+            WoWPrefs.frameCap(ctx).toString(),
+            enabled = !busy,
+        ) { value ->
+            WoWPrefs.setFrameCap(ctx, value.toInt())
+            scope.launch {
+                folder?.let { f -> withContext(Dispatchers.IO) { WoWLaunch.configureGame(ctx, f) } }
+                refresh++
+            }
+        }
+        Text("通过 DXVK 的 dxgi.maxFrameRate 限制帧率；选“关闭”会删除该设置。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Section("运行模式")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -355,6 +373,17 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(onClick = { a.onBrowseFiles(current) }) { Text("打开游戏目录") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { WoWDiagnostics.export(current) } }
+                            .onSuccess { notice = "诊断已导出：${it.path}"; message = null }
+                            .onFailure { message = it.message ?: "无法导出诊断" }
+                    }
+                },
+                enabled = !busy,
+            ) { Text("导出诊断 ZIP") }
+            Text("ZIP 只含日志、Config.wtf 和 DXVK 输出，不含登录 token。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -534,7 +563,11 @@ private fun Section(title: String) {
 
 @Composable
 private fun ChoiceRow(options: List<Pair<String, String>>, selected: String, enabled: Boolean, onPick: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         options.forEach { (value, label) ->
             OutlinedButton(onClick = { onPick(value) }, enabled = enabled) {
                 Text(label, fontSize = 12.sp, fontWeight = if (value == selected) FontWeight.Bold else FontWeight.Normal)

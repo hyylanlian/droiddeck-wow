@@ -24,6 +24,9 @@ import java.util.concurrent.Executors
 object WoWLaunch {
     private const val TAG = "WoWLaunch"
 
+    /** What older launches wrote to `DXVK_CONFIG` before the store recorded its own value. */
+    private const val LEGACY_DXVK = "dxvk.cachedDynamicResources=c,dxvk.maxFrameLatency=1"
+
     private val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "wow-launch-prep") }
     private val main = Handler(Looper.getMainLooper())
 
@@ -64,7 +67,11 @@ object WoWLaunch {
 
     /** Config.wtf for the chosen region/resolution, plus the Blizzard add-ons a profile must never disable. */
     fun ensureConfig(context: Context, folder: File) {
-        WoWConfig.ensureGameConfig(folder, WoWPrefs.region(context), WoWPrefs.resolution(context))
+        WoWConfig.ensureGameConfig(
+            folder,
+            WoWPrefs.region(context),
+            WoWPrefs.resolution(context).actualSize(context),
+        )
         WoWProfileStore.repairBlizzardAddons(WoWPaths.addonsDir(folder))
     }
 
@@ -98,8 +105,8 @@ object WoWLaunch {
             "WINEDEBUG" to "-all,+debugstr",
             WoWIdentity.HOSTNAME_ENV to identity.computerName,
         ).forEach { (name, value) -> GameEnvironmentStore.setDefault(app, scope, name, value) }
-        applyDxvkProfile(app, scope, WoWPrefs.perfMode(app) == WoWPerfMode.MAX)
-        val (width, height) = WoWPrefs.resolution(app).size.split("x").map { it.toInt() }
+        applyDxvkProfile(app, scope, WoWPrefs.perfMode(app) == WoWPerfMode.MAX, WoWPrefs.frameCap(app))
+        val (width, height) = WoWPrefs.resolution(app).actualSize(app).split("x").map { it.toInt() }
         GameEnvironmentStore.setGameResolution(app, scope, GameResolution.Fixed(width, height))
         ensureBionic(app, folder)
         return true
@@ -130,18 +137,22 @@ object WoWLaunch {
     }
 
     /**
-     * Max mode caches dynamic resources and shortens the frame queue; the standard profile removes exactly that
-     * value, and anything the player set themselves is kept.
+     * Writes DXVK's cooling profile and frame-rate cap as one `DXVK_CONFIG` owned by the store. A value the player
+     * edited (neither what we last wrote nor the older hard-coded cooling value) is kept, and turning both options
+     * off deletes the key again.
      */
-    private fun applyDxvkProfile(context: Context, scope: String, cooling: Boolean) {
+    private fun applyDxvkProfile(context: Context, scope: String, cooling: Boolean, frameCap: Int) {
         val current = GameEnvironmentStore.read(context)
         val existing = current.entries(scope)["DXVK_CONFIG"]
-        val ours = "dxvk.cachedDynamicResources=c,dxvk.maxFrameLatency=1"
-        val wanted = if (cooling) ours else null
-        if (existing == wanted) return
-        if (cooling && existing != null) return
-        if (!cooling && existing != ours) return
-        GameEnvironmentStore.save(context, GameEnvironment.withScopeValue(current, scope, "DXVK_CONFIG", wanted))
+        var last = WoWPrefs.dxvkOwn(context)
+        // Older launches wrote this exact value without recording it; it is ours, not the player's.
+        if (last == null && existing == LEGACY_DXVK) last = existing
+        if (existing != null && existing != last) return
+        val ours = dxvkConfig(cooling, frameCap)
+        if (existing != ours) {
+            GameEnvironmentStore.save(context, GameEnvironment.withScopeValue(current, scope, "DXVK_CONFIG", ours))
+        }
+        WoWPrefs.setDxvkOwn(context, ours)
     }
 
     /** Copies the bundled helper next to the client; the game folder is what the helper scans at start. */
