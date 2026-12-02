@@ -68,7 +68,7 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 6b538944e30849483209da24e7d98e780017feb9c6a8356a66f01ff6aebb026f
+gzip sha256 300c17f1b881f1f7335fca9d8a78515f7912b32790f9566822707b838f734d70
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
