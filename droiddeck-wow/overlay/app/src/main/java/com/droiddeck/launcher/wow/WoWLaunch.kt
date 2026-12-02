@@ -146,7 +146,6 @@ object WoWLaunch {
 
     /** Copies the bundled helper next to the client; the game folder is what the helper scans at start. */
     fun installHelper(context: Context, folder: File) {
-        installDxvk(context, folder)
         val target = File(folder, WoWPaths.HELPER)
         val assetHash = digest(gzipAsset(context))
         if (target.isFile && digest(target.inputStream()) == assetHash) return
@@ -167,35 +166,6 @@ object WoWLaunch {
 
     private fun gzipAsset(context: Context): java.io.InputStream =
         java.util.zip.GZIPInputStream(context.assets.open(WoWPaths.HELPER_PACKED))
-
-    /**
-     * Unpacks the bundled pure-ARM64 DXVK next to the helper. The Proton's own `aarch64-windows` DXVK is ARM64EC,
-     * which a pure ARM64 client cannot load, so the helper installs these files into the prefix instead.
-     */
-    private fun installDxvk(context: Context, folder: File) {
-        val dir = File(folder, WoWPaths.DXVK_DIR)
-        if (!dir.isDirectory && !dir.mkdirs()) {
-            Log.w(TAG, "cannot create ${dir.path}")
-            return
-        }
-        val files = listOf("dxgi.dll" to WoWPaths.DXVK_DXGI, "d3d11.dll" to WoWPaths.DXVK_D3D11)
-        for ((name, asset) in files) {
-            val packed = "wow-dxvk-arm64/$asset"
-            val target = File(dir, name)
-            val wanted = digest(gunzipAsset(context, packed))
-            if (target.isFile && digest(target.inputStream()) == wanted) continue
-            val temp = File(dir, "$name.tmp")
-            gunzipAsset(context, packed).use { input -> temp.outputStream().use { input.copyTo(it) } }
-            if (!temp.renameTo(target)) {
-                target.delete()
-                check(temp.renameTo(target)) { "无法写入 ${target.path}" }
-            }
-            Log.i(TAG, "installed $name in ${dir.path}")
-        }
-    }
-
-    private fun gunzipAsset(context: Context, name: String): java.io.InputStream =
-        java.util.zip.GZIPInputStream(context.assets.open(name))
 
     private fun digest(input: java.io.InputStream): String {
         val hash = MessageDigest.getInstance("SHA-256")
