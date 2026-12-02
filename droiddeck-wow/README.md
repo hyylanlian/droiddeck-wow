@@ -68,24 +68,25 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 7002fae8e405ff4cffb821e4fef067c854c8b98fb6635a5b508b5c7ea0a5e036
+gzip sha256 403f8dd6fc03247584006d51bce716e23638259320bb53bb297ac9579d192de0
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
-`DXVK_LOG_PATH=<game>`、`DXVK_LOG_LEVEL=info`、`WINEDEBUG=-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan`：
+`DXVK_LOG_PATH=<game>`、`DXVK_LOG_LEVEL=info`、`WINEDEBUG=err+all,+dxgi,+d3d11`：
 `DETACHED_PROCESS` 的进程本来没有地方写日志，而 DXVK / wined3d 失败原因只在那里。
 
-启动器还会检查 Proton 链接进 prefix 的 DXVK 能否在这个 ARM64 客户端里加载：读
-`$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32/{dxgi,d3d11}.dll` 的 PE machine type，
-只接受 `aarch64 (0xAA64)` 或 `ARM64X (0xA64E)`。`DroidDeck-Bionic-14.1-r85` 在
-`files/lib/wine/dxvk/aarch64-windows/` 里放的是 **x86-64 (0x8664)** DXVK 并链进 `system32`，原生 ARM64
-客户端因此 `LoadLibrary(dxgi.dll)` 拿到 `ERROR_BAD_EXE_FORMAT (0xC1)`，随即 `No suitable gpu found`
-（客户端 `_forever_/Logs/gx.log` 原文）。遇到这种镜像时，helper 先把 `system32`（以及启动目录）里
-machine type 不对的 `dxgi.dll`/`d3d11.dll` 改名为 `*.x64-broken` 备份（Wine 不保证把 PE 父进程的
-`WINEDLLOVERRIDES` 传给子进程，真机验证过：只设环境变量时客户端仍加载了 x86-64 DXVK），再追加
-`WINEDLLOVERRIDES=…;d3d11=b;dxgi=b`（Wine 同名取最后一条），改用 Wine 自带的 ARM64
-`d3d11.dll`/`dxgi.dll`（wined3d on OpenGL/Zink）；若以后装的是真正的 ARM64/ARM64X DXVK，则原样保留，
-不会被覆盖。
+客户端需要**纯 ARM64** 的 DXVK。`DroidDeck-Bionic-14.1-r85` 的
+`files/lib/wine/dxvk/aarch64-windows/` 实际是 **ARM64EC (0x8664)**，纯 ARM64 进程无法加载
+（`ERROR_BAD_EXE_FORMAT (0xC1)`，随后 `No suitable gpu found`）；Wine 自带的 wined3d 又会被客户端判为
+`dx11:false`。因此 APK 额外打包 MSYS2 `clangarm64` 的 **DXVK 3.1.1**（`coff-arm64`）：
+
+- assets：`wow-dxvk-arm64/dxgi.bin`、`wow-dxvk-arm64/d3d11.bin`（gzip，避免发版检查的裸 PE），
+  `LICENSE` 同目录；
+- 应用把两者解压到 `<game>/wow-dxvk/`；
+- helper 把它们复制进 `<prefix>/drive_c/windows/system32/`，并把 prefix 的
+  `HKCU\Software\Wine\DllOverrides` 的 `dxgi`/`d3d11` 设为 `native,builtin`；
+- 只有没有可用的纯 ARM64 DXVK 时，才回退 Wine 的 wined3d（并把启动目录/system32 里 machine type
+  不对的 `dxgi.dll`/`d3d11.dll` 改名为 `*.x64-broken` 备份）。
 
 路径里带空格也能启动：Android 存储没有 8.3 短名，Wine 的 `GetShortPathNameW` 会原样返回长名，于是
 helper 先 `SetCurrentDirectoryW(exe 所在目录)`，再把**裸文件名**（`Wow-ARM64.exe`，无空格）作为
