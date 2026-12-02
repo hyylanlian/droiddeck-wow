@@ -20,6 +20,8 @@ object WoWArtifacts {
         "d3d11.log",
         "dxgi.log",
         "vk.log",
+        // The client's own graphics log names the API and the exact DLL that failed to load.
+        "${WoWPaths.FLAVOR}/Logs/gx.log",
         "${WoWPaths.FLAVOR}/WTF/Config.wtf",
     )
 
