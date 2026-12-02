@@ -6,19 +6,24 @@ output=${2:-"$bridge_dir/build/wow-session-bridge.exe"}
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 mkdir -p "$(dirname -- "$output")"
+# Replaces the two ordinal-0 msvcrt imports this sysroot emits; see crt_shim.c.
+"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
+    -c "$bridge_dir/crt_shim.c" -o "$build_dir/crt_shim.o"
+"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
+    -c "$bridge_dir/chkstk.S" -o "$build_dir/chkstk.o"
+# Writes what the prefix's D3D11 reports into wow-d3dprobe.txt; embedded in the helper so the APK carries no extra file.
+"$compiler" -std=c11 -Os -Wall -Wextra -Werror -mconsole -static -s -Wl,--no-insert-timestamp \
+    -Wl,--build-id=none "$bridge_dir/probe.c" "$build_dir/crt_shim.o" "$build_dir/chkstk.o" -luser32 \
+    -o "$build_dir/wow-d3dprobe.exe"
+xxd -i -n wow_d3dprobe_exe "$build_dir/wow-d3dprobe.exe" > "$build_dir/probe_blob.h"
 # No PE timestamp, build ID, debug paths, random seed, or compiler-dependent
 # link order: repeated builds with the same toolchain have identical bytes.
-"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
+"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. -I "$build_dir" \
     -c "$bridge_dir/bridge.c" -o "$build_dir/bridge.o"
 "$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
     -c "$bridge_dir/protocol.c" -o "$build_dir/protocol.o"
 "$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
     -c "$bridge_dir/device_id.c" -o "$build_dir/device_id.o"
-"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
-    -c "$bridge_dir/chkstk.S" -o "$build_dir/chkstk.o"
-# Replaces the two ordinal-0 msvcrt imports this sysroot emits; see crt_shim.c.
-"$compiler" -std=c11 -Os -Wall -Wextra -Werror -ffile-prefix-map="$bridge_dir"=. \
-    -c "$bridge_dir/crt_shim.c" -o "$build_dir/crt_shim.o"
 # -mwindows: a console program gets a console window in the Wine desktop that stays in front of the game.
 "$compiler" -municode -mwindows -static -s -Wl,--no-insert-timestamp -Wl,--build-id=none \
     "$build_dir/bridge.o" "$build_dir/protocol.o" "$build_dir/device_id.o" "$build_dir/chkstk.o" \
