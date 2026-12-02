@@ -10,7 +10,7 @@
   "assets": [
     {
       "source": "overlay/app/src/main/assets/wow-session-bridge.bin",
-      "sha256": "403f8dd6fc03247584006d51bce716e23638259320bb53bb297ac9579d192de0"
+      "sha256": "6dbdabe10b959b8814f43ab79e46576c29c9d0d8e76a7328964144c918c4ff89"
     }
   ],
   "anchors": [
