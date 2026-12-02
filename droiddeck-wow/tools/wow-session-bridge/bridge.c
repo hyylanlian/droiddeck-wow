@@ -769,8 +769,9 @@ static void prepend_dll_path(const char *dir) {
 }
 
 /* Wine's compiled-in builtin paths do not always reach a Proton tool unpacked into the app, which is why the
- * builtin dxgi/d3d11 could not be found after the x86-64 DXVK files were retired. Point WINEDLLPATH at the tool's
- * own aarch64 builtins when they are there. */
+ * builtin dxgi/d3d11 could not be found after the x86-64 DXVK files were retired. WINEDLLPATH is searched with the
+ * architecture directory appended; the tool's ARM64 DXVK goes in front so `n,b` resolves the real D3D11 that the
+ * client needs, and the tool's Wine builtins stay behind it as the fallback. */
 static void fix_dll_path(void) {
     static const char *const vars[] = {"STEAM_COMPAT_TOOL_PATHS", "PROTONPATH", "WINEDLLPATH"};
     for (size_t v = 0; v < sizeof(vars) / sizeof(vars[0]); v++) {
@@ -781,15 +782,18 @@ static void fix_dll_path(void) {
             if (!end) end = strchr(part, ';');
             size_t len = end ? (size_t)(end - part) : strlen(part);
             if (len && len < 900) {
-                char base[1024], wine[1300], sub[1400];
+                char base[1024], wine[1300], dll_dir[1400], builtin[1500], dxvk_dir[1560], dxvk[1600];
                 snprintf(base, sizeof(base), "%.*s", (int)len, part);
                 snprintf(wine, sizeof(wine), "%s/files/lib/wine", base);
-                snprintf(sub, sizeof(sub), "%s/aarch64-windows", base);
-                const char *checks[] = {sub, NULL, sub};
-                const char *adds[] = {base, wine, sub};
-                char wine_sub[1500];
-                snprintf(wine_sub, sizeof(wine_sub), "%s/aarch64-windows", wine);
-                checks[1] = wine_sub;
+                snprintf(dll_dir, sizeof(dll_dir), "%s/aarch64-windows", base);
+                snprintf(builtin, sizeof(builtin), "%s/aarch64-windows", wine);
+                /* WINEDLLPATH holds the directory *above* the architecture dir (Wine appends aarch64-windows). */
+                snprintf(dxvk_dir, sizeof(dxvk_dir), "%s/dxvk", wine);
+                snprintf(dxvk, sizeof(dxvk), "%s/aarch64-windows", dxvk_dir);
+                /* DXVK must win the n,b override: the prefix's system32 links point at it, and the client rejects
+                   Wine's wined3d D3D11. Prepend the fallbacks first so DXVK ends up in front of them. */
+                const char *checks[] = {dll_dir, builtin, dxvk};
+                const char *adds[] = {base, wine, dxvk_dir};
                 for (size_t b = 0; b < 3; b++) {
                     WCHAR wide[PATH_CHARS];
                     if (!wide_from_path(checks[b], wide)) continue;
@@ -800,6 +804,73 @@ static void fix_dll_path(void) {
         }
     }
     log_env("WINEDLLPATH");
+}
+
+/* The prefix's system32 links usually point at the tool's ARM64 DXVK, but a prefix touched by another Proton can
+ * still hold Wine's builtin, which the client rejects ("dx11:false", then "No suitable gpu found"). Put the tool's
+ * native DXVK there explicitly; Wine's builtin remains reachable through WINEDLLPATH as the fallback. */
+static void install_dxvk_arm64(void) {
+    char prefix[PATH_CHARS];
+    if (!GetEnvironmentVariableA("WINEPREFIX", prefix, sizeof(prefix))) return;
+    char sys_a[PATH_CHARS + 64];
+    snprintf(sys_a, sizeof(sys_a), "%s/drive_c/windows/system32", prefix);
+    WCHAR sys[PATH_CHARS];
+    if (!wide_from_path(sys_a, sys)) return;
+    static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        WCHAR src[PATH_CHARS] = {0};
+        char tools[2048];
+        if (GetEnvironmentVariableA("STEAM_COMPAT_TOOL_PATHS", tools, sizeof(tools))) {
+            for (char *part = tools; part && *part;) {
+                char *end = strchr(part, ':');
+                if (!end) end = strchr(part, ';');
+                size_t len = end ? (size_t)(end - part) : strlen(part);
+                if (len && len < 900) {
+                    char cand[PATH_CHARS + 128];
+                    snprintf(cand, sizeof(cand), "%.*s/files/lib/wine/dxvk/aarch64-windows", (int)len, part);
+                    WCHAR wide[PATH_CHARS], file[PATH_CHARS];
+                    WORD machine = 0;
+                    if (wide_from_path(cand, wide) && join_path(file, PATH_CHARS, wide, names[i]) &&
+                        pe_machine_of(file, &machine) && (machine == 0xaa64 || machine == 0xa64e)) {
+                        copy_text(src, PATH_CHARS, file);
+                        break;
+                    }
+                }
+                part = end ? end + 1 : NULL;
+            }
+        }
+        if (!src[0]) continue;
+        WCHAR dst[PATH_CHARS];
+        if (!join_path(dst, PATH_CHARS, sys, names[i])) continue;
+        WORD machine = 0;
+        LARGE_INTEGER have = {0}, file_size = {0};
+        HANDLE f;
+        /* An existing ARM64 file of the same size is already this DXVK; Wine's builtin has another size. */
+        if (pe_machine_of(dst, &machine) && (machine == 0xaa64 || machine == 0xa64e)) {
+            if ((f = CreateFileW(dst, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)) != INVALID_HANDLE_VALUE) {
+                GetFileSizeEx(f, &have);
+                CloseHandle(f);
+            }
+            if ((f = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)) !=
+                INVALID_HANDLE_VALUE) {
+                GetFileSizeEx(f, &file_size);
+                CloseHandle(f);
+            }
+            if (have.QuadPart && have.QuadPart == file_size.QuadPart) {
+                log_wide("launch: ARM64 DXVK already in system32: ", dst);
+                continue;
+            }
+        }
+        DeleteFileW(dst);
+        if (CopyFileW(src, dst, FALSE)) {
+            log_wide("launch: ARM64 DXVK installed in system32: ", dst);
+        } else {
+            char line[PATH_CHARS + 96];
+            snprintf(line, sizeof(line), "launch: cannot install ARM64 DXVK (%lu)", (unsigned long)GetLastError());
+            log_bridge(line);
+        }
+    }
 }
 
 static void probe_builtins(void) {
@@ -1024,7 +1095,7 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     DWORD overrides_len = GetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides,
                                                   (DWORD)(sizeof(overrides) / sizeof(overrides[0])));
     size_t overrides_cap = sizeof(overrides) / sizeof(overrides[0]);
-    int retired = retire_broken_dxvk(directory);
+    retire_broken_dxvk(directory);
     WORD exe_machine = 0;
     if (pe_machine_of(exe, &exe_machine)) {
         char line[96];
@@ -1034,8 +1105,14 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     fix_dll_path();
     probe_builtins();
     patch_builtin_dxgi();
-    if (!retired && !dxvk_unusable_in_arm64()) {
-        log_bridge("launch: the Proton's ARM64 DXVK is kept");
+    install_dxvk_arm64();
+    if (!dxvk_unusable_in_arm64()) {
+        /* A previous run forced builtin in the prefix registry after retiring a broken x86-64 DXVK; that outlives
+           the environment's n,b and would keep Wine's wined3d D3D11 in use. Put the native order back. */
+        int registry = reg_write_string(HKEY_CURRENT_USER, "Software\\Wine\\DllOverrides", "dxgi", "native,builtin") &&
+                       reg_write_string(HKEY_CURRENT_USER, "Software\\Wine\\DllOverrides", "d3d11", "native,builtin");
+        log_bridge(registry ? "launch: the Proton's ARM64 DXVK is kept (prefix DllOverrides native,builtin)"
+                            : "launch: the Proton's ARM64 DXVK is kept");
     } else {
         /* Third layer: env vars from a PE parent were not picked up on the device, but Wine reads DllOverrides
            from this key for every process in the prefix. */
