@@ -876,6 +876,8 @@ static void run_d3d_probe(const WCHAR *directory) {
     memset(&child, 0, sizeof(child));
     wcsncpy(command, L"wow-d3dprobe.exe", PATH_CHARS - 1);
     command[PATH_CHARS - 1] = 0;
+    /* The probe's stderr is this file, so Wine's own dxgi warnings explain a failed swapchain. */
+    SetEnvironmentVariableW(L"WINEDEBUG", L"err+all,+dxgi,+d3d11");
     if (CreateProcessW(exe, command, NULL, NULL, log != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW, NULL, directory,
                        &startup, &child)) {
         DWORD wait = WaitForSingleObject(child.hProcess, 20000);
