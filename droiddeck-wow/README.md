@@ -68,12 +68,20 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 13984ae0ba6da0caa48b54185cfd74cf7e1224c1386e3ddc93d490b108cb4864
+gzip sha256 ef23c671f662e1faa7b35ffc174e4ee019a96f9ea87ab5e3d1fffcdba7b51aa0
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
 `DXVK_LOG_PATH=<game>`、`DXVK_LOG_LEVEL=info`、`WINEDEBUG=-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan`：
 `DETACHED_PROCESS` 的进程本来没有地方写日志，而 DXVK / wined3d 失败原因只在那里。
+
+启动器还会在子进程环境里追加 `WINEDLLOVERRIDES=…;d3d11=b;dxgi=b`：`DroidDeck-Bionic-14.1-r85` 把
+**x86-64** 的 DXVK 放在 `files/lib/wine/dxvk/aarch64-windows/`，并链接进 ARM64 prefix 的 `system32`，
+原生 ARM64 客户端因此 `LoadLibrary(dxgi.dll)` 拿到 `ERROR_BAD_EXE_FORMAT (0xC1)`，随即
+`No suitable gpu found`（客户端 `_forever_/Logs/gx.log` 原文）。改走 Wine 自带的 ARM64
+`d3d11.dll`/`dxgi.dll`（wined3d on OpenGL/Zink）才能在这颗 CPU 上建 D3D11 设备；Wine 对同一名字取
+最后一条 override，所以追加在 Proton 的设置之后。真机日志可复核 `wow-game.log` 里是否出现
+`wined3d` 而不是 `Bad EXE format`。
 
 `integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
 提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。该 sysroot 的 msvcrt 导入库里
