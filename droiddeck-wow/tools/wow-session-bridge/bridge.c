@@ -18,6 +18,7 @@
 #include <wincrypt.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include "probe_blob.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -381,10 +382,10 @@ static void focus_game(HANDLE process, DWORD process_id) {
     }
 }
 
-/* An ARM64 process can load only an AArch64 or ARM64X image. DroidDeck-Bionic-14.1-r85 ships an x86-64 DXVK under
- * dxvk/aarch64-windows and links it into the prefix's system32, so a native ARM64 client's LoadLibrary(dxgi.dll)
- * fails with ERROR_BAD_EXE_FORMAT and it gives up with "No suitable gpu found". In that case Wine's own d3d11/dxgi
- * (wined3d) are the pair that works; a real ARM64/ARM64X DXVK installed later is left alone. */
+/* An ARM64 process can load only an AArch64 or ARM64X image. DroidDeck-Bionic-14.1-r85 ships an x86-64 DXVK with
+ * the Proton, so a native ARM64 client's LoadLibrary(dxgi.dll) fails with ERROR_BAD_EXE_FORMAT and it gives up
+ * with "No suitable gpu found". Wine's own ARM64 d3d11/dxgi (wined3d) are the pair that works; a real
+ * ARM64/ARM64X DXVK installed later is left alone. */
 static int pe_machine_of(const WCHAR *path, WORD *machine) {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL, NULL);
@@ -404,32 +405,317 @@ static int pe_machine_of(const WCHAR *path, WORD *machine) {
     return ok;
 }
 
+static int system_dir(WCHAR *buffer) {
+    UINT size = GetSystemDirectoryW(buffer, PATH_CHARS);
+    return size > 0 && size < PATH_CHARS;
+}
+
+static void log_wide(const char *tag, const WCHAR *path) {
+    char narrow[PATH_CHARS];
+    if (WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, sizeof(narrow), NULL, NULL) <= 0) return;
+    char line[PATH_CHARS + 128];
+    snprintf(line, sizeof(line), "%s%s", tag, narrow);
+    log_bridge(line);
+}
+
+static int wide_from_path(const char *path, WCHAR *out) {
+    char z[PATH_CHARS];
+    int n = snprintf(z, sizeof(z), "%s%s", path[0] == '/' ? "Z:" : "", path);
+    if (n <= 0 || (size_t)n >= sizeof(z)) return 0;
+    if (!MultiByteToWideChar(CP_UTF8, 0, z, -1, out, PATH_CHARS)) return 0;
+    for (size_t i = 0; out[i]; i++) if (out[i] == L'/') out[i] = L'\\';
+    return 1;
+}
+
 static int dxvk_unusable_in_arm64(void) {
-    static const WCHAR suffix[] = L"\\pfx\\drive_c\\windows\\system32\\";
     static const WCHAR *const dlls[] = {L"dxgi.dll", L"d3d11.dll"};
-    const char *compat = getenv("STEAM_COMPAT_DATA_PATH");
-    if (!compat || compat[0] != '/') return 1;
-    char narrow[4096];
-    int n = snprintf(narrow, sizeof(narrow), "Z:%s", compat);
-    if (n <= 0 || (size_t)n >= sizeof(narrow)) return 1;
-    WCHAR base[4096];
-    if (!MultiByteToWideChar(CP_UTF8, 0, narrow, -1, base, 4096)) return 1;
-    for (size_t i = 0; base[i]; i++) if (base[i] == L'/') base[i] = L'\\';
+    WCHAR dir[PATH_CHARS];
+    if (!system_dir(dir)) return 0;
     for (size_t i = 0; i < sizeof(dlls) / sizeof(dlls[0]); i++) {
-        WCHAR path[4096];
-        wcsncpy(path, base, 4095);
-        path[4095] = 0;
-        wcsncat(path, suffix, 4095 - wcslen(path));
-        wcsncat(path, dlls[i], 4095 - wcslen(path));
+        WCHAR path[PATH_CHARS];
+        wcsncpy(path, dir, PATH_CHARS - 1);
+        path[PATH_CHARS - 1] = 0;
+        size_t len = wcslen(path);
+        if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+        wcsncat(path, dlls[i], PATH_CHARS - 1 - wcslen(path));
         WORD machine = 0;
-        if (!pe_machine_of(path, &machine)) return 1;
-        if (machine != 0xaa64 && machine != 0xa64e) return 1;
+        if (pe_machine_of(path, &machine) && machine != 0xaa64 && machine != 0xa64e) return 1;
     }
     return 0;
 }
 
+/* Wine's DLL overrides did not reach the child on the device (the client kept loading the x86-64 DXVK with
+ * WINEDLLOVERRIDES=…;d3d11=b;dxgi=b set), so retire the wrong-arch files themselves and keep a .x64-broken copy. */
+static int retire_if_wrong_arch(const WCHAR *path, const char *where, const char *dll) {
+    WORD machine = 0;
+    if (!pe_machine_of(path, &machine)) return 0;
+    char line[PATH_CHARS + 128];
+    if (machine == 0xaa64 || machine == 0xa64e) {
+        snprintf(line, sizeof(line), "launch: %s in %s is ARM64; kept", dll, where);
+        log_bridge(line);
+        return 0;
+    }
+    WCHAR backup[PATH_CHARS + 16];
+    wcsncpy(backup, path, PATH_CHARS - 1);
+    backup[PATH_CHARS - 1] = 0;
+    wcsncat(backup, L".x64-broken", PATH_CHARS + 15 - wcslen(backup));
+    BOOL moved = MoveFileExW(path, backup, MOVEFILE_REPLACE_EXISTING);
+    snprintf(line, sizeof(line), "launch: %s in %s is %s; Wine's ARM64 builtin takes over",
+             dll, where, machine == 0x8664 ? "x86-64 (0x8664)" : "not ARM64");
+    log_bridge(line);
+    return moved;
+}
+
+/* Wine's ARM64 builtins were not found in this Proton (LoadLibrary(dxgi.dll) turned into ERROR_MOD_NOT_FOUND
+ * after the x86-64 file was retired), so record where the loader looks and what those directories hold. */
+static void log_env(const char *name) {
+    char value[1024];
+    DWORD size = GetEnvironmentVariableA(name, value, sizeof(value));
+    char line[1200];
+    if (!size) snprintf(line, sizeof(line), "launch: %s is not set", name);
+    else snprintf(line, sizeof(line), "launch: %s=%s", name, value);
+    log_bridge(line);
+}
+
+static void probe_dll_dir(const WCHAR *dir) {
+    static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        WCHAR path[PATH_CHARS];
+        wcsncpy(path, dir, PATH_CHARS - 1);
+        path[PATH_CHARS - 1] = 0;
+        size_t len = wcslen(path);
+        if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+        wcsncat(path, names[i], PATH_CHARS - 1 - wcslen(path));
+        WORD machine = 0;
+        if (!pe_machine_of(path, &machine)) continue;
+        if (machine == 0xaa64 || machine == 0xa64e) log_wide("launch: ARM64 3D dll found at ", path);
+        else log_wide("launch: non-ARM64 3D dll found at ", path);
+    }
+}
+
+static int dll_pair_arm64(const WCHAR *dir) {
+    static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        WCHAR path[PATH_CHARS];
+        wcsncpy(path, dir, PATH_CHARS - 1);
+        path[PATH_CHARS - 1] = 0;
+        size_t len = wcslen(path);
+        if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+        wcsncat(path, names[i], PATH_CHARS - 1 - wcslen(path));
+        WORD machine = 0;
+        if (!pe_machine_of(path, &machine)) return 0;
+        if (machine != 0xaa64 && machine != 0xa64e) return 0;
+    }
+    return 1;
+}
+
+static void prepend_dll_path(const char *dir) {
+    char old[4096];
+    DWORD size = GetEnvironmentVariableA("WINEDLLPATH", old, sizeof(old));
+    if (size && strstr(old, dir)) return;
+    char combined[8192];
+    if (size) snprintf(combined, sizeof(combined), "%s:%s", dir, old);
+    else snprintf(combined, sizeof(combined), "%s", dir);
+    if (SetEnvironmentVariableA("WINEDLLPATH", combined)) {
+        char line[1300];
+        snprintf(line, sizeof(line), "launch: WINEDLLPATH gains %s", dir);
+        log_bridge(line);
+    }
+}
+
+/* Wine's compiled-in builtin paths do not always reach a Proton tool unpacked into the app, which is why the
+ * builtin dxgi/d3d11 could not be found after the x86-64 DXVK files were retired. Point WINEDLLPATH at the tool's
+ * own aarch64 builtins when they are there. */
+static void fix_dll_path(void) {
+    static const char *const vars[] = {"STEAM_COMPAT_TOOL_PATHS", "PROTONPATH", "WINEDLLPATH"};
+    for (size_t v = 0; v < sizeof(vars) / sizeof(vars[0]); v++) {
+        char value[2048];
+        if (!GetEnvironmentVariableA(vars[v], value, sizeof(value))) continue;
+        for (char *part = value; part && *part;) {
+            char *end = strchr(part, ':');
+            if (!end) end = strchr(part, ';');
+            size_t len = end ? (size_t)(end - part) : strlen(part);
+            if (len && len < 900) {
+                char base[1024], wine[1300], sub[1400];
+                snprintf(base, sizeof(base), "%.*s", (int)len, part);
+                snprintf(wine, sizeof(wine), "%s/files/lib/wine", base);
+                snprintf(sub, sizeof(sub), "%s/aarch64-windows", base);
+                const char *checks[] = {sub, NULL, sub};
+                const char *adds[] = {base, wine, sub};
+                char wine_sub[1500];
+                snprintf(wine_sub, sizeof(wine_sub), "%s/aarch64-windows", wine);
+                checks[1] = wine_sub;
+                for (size_t b = 0; b < 3; b++) {
+                    WCHAR wide[PATH_CHARS];
+                    if (!wide_from_path(checks[b], wide)) continue;
+                    if (dll_pair_arm64(wide)) prepend_dll_path(adds[b]);
+                }
+            }
+            part = end ? end + 1 : NULL;
+        }
+    }
+    log_env("WINEDLLPATH");
+}
+
+static void probe_builtins(void) {
+    static const char *const vars[] = {"WINEDLLPATH", "WINEDLLDIR0", "STEAM_COMPAT_TOOL_PATHS", "PROTONPATH", "WINEPREFIX"};
+    for (size_t v = 0; v < sizeof(vars) / sizeof(vars[0]); v++) {
+        log_env(vars[v]);
+        char value[1024];
+        if (!GetEnvironmentVariableA(vars[v], value, sizeof(value))) continue;
+        for (char *part = value; part && *part;) {
+            char *end = strchr(part, ':');
+            if (!end) end = strchr(part, ';');
+            size_t len = end ? (size_t)(end - part) : strlen(part);
+            if (len && len < 900) {
+                char entry[1024];
+                memcpy(entry, part, len);
+                entry[len] = 0;
+                WCHAR wide[PATH_CHARS];
+                if (wide_from_path(entry, wide)) {
+                    probe_dll_dir(wide);
+                    static const WCHAR *const subdirs[] = {L"aarch64-windows", L"files\\lib\\wine\\aarch64-windows"};
+                    for (size_t s = 0; s < sizeof(subdirs) / sizeof(subdirs[0]); s++) {
+                        WCHAR sub[PATH_CHARS];
+                        wcsncpy(sub, wide, PATH_CHARS - 1);
+                        sub[PATH_CHARS - 1] = 0;
+                        if (sub[wcslen(sub) - 1] != L'\\') wcsncat(sub, L"\\", PATH_CHARS - 1 - wcslen(sub));
+                        wcsncat(sub, subdirs[s], PATH_CHARS - 1 - wcslen(sub));
+                        probe_dll_dir(sub);
+                    }
+                }
+            }
+            part = end ? end + 1 : NULL;
+        }
+    }
+}
+
+
+/* The client refuses the adapter with dx11:false and its own log stops there. Run a minimal D3D11 program in the same
+ * prefix and environment so its HRESULTs land in wow-d3d.txt next to this helper. */
+static void run_d3d_probe(const WCHAR *directory) {
+    WCHAR exe[PATH_CHARS], out[PATH_CHARS], command[PATH_CHARS];
+    wcsncpy(exe, directory, PATH_CHARS - 1);
+    exe[PATH_CHARS - 1] = 0;
+    size_t len = wcslen(exe);
+    if (len && exe[len - 1] != L'\\') wcsncat(exe, L"\\", PATH_CHARS - 1 - len);
+    wcsncat(exe, L"wow-d3dprobe.exe", PATH_CHARS - 1 - wcslen(exe));
+    wcsncpy(out, directory, PATH_CHARS - 1);
+    out[PATH_CHARS - 1] = 0;
+    len = wcslen(out);
+    if (len && out[len - 1] != L'\\') wcsncat(out, L"\\", PATH_CHARS - 1 - len);
+    wcsncat(out, L"wow-d3dprobe.txt", PATH_CHARS - 1 - wcslen(out));
+    HANDLE file = CreateFileW(exe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        log_bridge("launch: cannot write the D3D probe");
+        return;
+    }
+    DWORD written = 0;
+    BOOL ok = WriteFile(file, wow_d3dprobe_exe, wow_d3dprobe_exe_len, &written, NULL) &&
+              written == wow_d3dprobe_exe_len;
+    CloseHandle(file);
+    if (!ok) {
+        log_bridge("launch: cannot write the D3D probe");
+        return;
+    }
+    SECURITY_ATTRIBUTES inheritable = {sizeof(inheritable), NULL, TRUE};
+    HANDLE log = CreateFileW(out, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, CREATE_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    if (log != INVALID_HANDLE_VALUE) {
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = log;
+        startup.hStdError = log;
+    }
+    PROCESS_INFORMATION child;
+    memset(&child, 0, sizeof(child));
+    wcsncpy(command, L"wow-d3dprobe.exe", PATH_CHARS - 1);
+    command[PATH_CHARS - 1] = 0;
+    if (CreateProcessW(exe, command, NULL, NULL, log != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW, NULL, directory,
+                       &startup, &child)) {
+        DWORD wait = WaitForSingleObject(child.hProcess, 20000);
+        log_bridge(wait == WAIT_OBJECT_0 ? "launch: D3D probe finished; see wow-d3dprobe.txt"
+                                         : "launch: D3D probe timed out");
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    } else {
+        log_bridge("launch: the D3D probe did not start");
+    }
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+}
+
+/* Writes the child's environment to wow-env.txt, so a value the helper sets from a PE parent can be checked. */
+static void dump_child_env(const WCHAR *directory) {
+    WCHAR path[PATH_CHARS];
+    wcsncpy(path, directory, PATH_CHARS - 1);
+    path[PATH_CHARS - 1] = 0;
+    size_t len = wcslen(path);
+    if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+    wcsncat(path, L"wow-env.txt", PATH_CHARS - 1 - wcslen(path));
+    WCHAR command[PATH_CHARS];
+    wcsncpy(command, L"cmd.exe /c (set & echo STDERR_TEST 1>&2) > \"", PATH_CHARS - 1);
+    command[PATH_CHARS - 1] = 0;
+    wcsncat(command, path, PATH_CHARS - 1 - wcslen(command));
+    wcsncat(command, L"\" 2>&1", PATH_CHARS - 1 - wcslen(command));
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION child;
+    memset(&child, 0, sizeof(child));
+    if (CreateProcessW(NULL, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, directory, &startup, &child)) {
+        WaitForSingleObject(child.hProcess, 10000);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    }
+}
+
+/* Resolve the names the way the client will, so the exact file that fails to load is the one handled. */
+static int retire_broken_dxvk(const WCHAR *directory) {
+    static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
+    static const char *const labels[] = {"dxgi.dll", "d3d11.dll"};
+    int retired = 0;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        WCHAR found[PATH_CHARS];
+        DWORD size = SearchPathW(NULL, names[i], NULL, PATH_CHARS, found, NULL);
+        if (size && size < PATH_CHARS) {
+            log_wide("launch: resolves to ", found);
+            char where[PATH_CHARS];
+            if (WideCharToMultiByte(CP_UTF8, 0, found, -1, where, sizeof(where), NULL, NULL) > 0)
+                retired += retire_if_wrong_arch(found, where, labels[i]);
+        } else {
+            char line[96];
+            snprintf(line, sizeof(line), "launch: %s not on the search path", labels[i]);
+            log_bridge(line);
+        }
+    }
+    WCHAR dir[PATH_CHARS];
+    if (system_dir(dir)) {
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+            WCHAR path[PATH_CHARS];
+            wcsncpy(path, dir, PATH_CHARS - 1);
+            path[PATH_CHARS - 1] = 0;
+            size_t len = wcslen(path);
+            if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+            wcsncat(path, names[i], PATH_CHARS - 1 - wcslen(path));
+            retired += retire_if_wrong_arch(path, "the system folder", labels[i]);
+        }
+    }
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        WCHAR path[PATH_CHARS];
+        wcsncpy(path, directory, PATH_CHARS - 1);
+        path[PATH_CHARS - 1] = 0;
+        size_t len = wcslen(path);
+        if (len && path[len - 1] != L'\\') wcsncat(path, L"\\", PATH_CHARS - 1 - len);
+        wcsncat(path, names[i], PATH_CHARS - 1 - wcslen(path));
+        retired += retire_if_wrong_arch(path, "the game folder", labels[i]);
+    }
+    return retired;
+}
+
 /* Wine's CreateProcessW does not strip quotes from the first token, and the game's loader fails on a quoted path:
  * pass the executable as lpApplicationName and keep the first command-line token bare (short path when needed).
+ *
+ * Android storage has no 8.3 aliases, so Wine's GetShortPathNameW keeps the long name and a folder like
+ * "Warcraft III" would never start. Then the helper starts in the executable's folder and hands over just its file
+ * name, which has no space; lpApplicationName still carries the full path (that parameter is not parsed).
  *
  * The game's own stdout/stderr is where DXVK and Wine report a failed D3D device ("unable to start 3D
  * acceleration" on screen, the reason only in the log), and a detached child has nowhere to write it. Append it to
@@ -438,15 +724,29 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
                        PROCESS_INFORMATION *child) {
     WCHAR command[BRIDGE_COMMAND_LIMIT];
     WCHAR short_path[PATH_CHARS];
+    WCHAR exe_dir[PATH_CHARS];
     const WCHAR *first = exe;
+    const WCHAR *app_name = exe;
     command[0] = 0;
     if (has_space(exe)) {
         DWORD size = GetShortPathNameW(exe, short_path, PATH_CHARS);
-        if (!size || size >= PATH_CHARS || has_space(short_path)) {
-            log_bridge("launch: the game folder has a space and no short path");
-            return 0;
+        if (size && size < PATH_CHARS && !has_space(short_path)) {
+            first = short_path;
+        } else {
+            const WCHAR *base = wcsrchr(exe, L'\\');
+            base = base ? base + 1 : exe;
+            if (!copy_text(exe_dir, PATH_CHARS, exe) || !parent_of(exe_dir) || has_space(base)) {
+                log_bridge("launch: the game path has a space and no short name");
+                return 0;
+            }
+            if (!SetCurrentDirectoryW(exe_dir)) {
+                log_bridge("launch: could not enter the game folder");
+                return 0;
+            }
+            first = base;
+            app_name = base;
+            log_bridge("launch: no short name; starting from the game folder by file name");
         }
-        first = short_path;
     }
     if (!copy_text(command, BRIDGE_COMMAND_LIMIT, first)) return 0;
     for (int i = 0; i < arg_count; i++)
@@ -465,7 +765,10 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
             /* DXVK only says which Vulkan device it tried when it is told to keep a log. */
             SetEnvironmentVariableW(L"DXVK_LOG_PATH", helper_dir);
             SetEnvironmentVariableW(L"DXVK_LOG_LEVEL", L"info");
-            SetEnvironmentVariableW(L"WINEDEBUG", L"-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan");
+            SetEnvironmentVariableW(L"WINEDEBUG", L"err+all,fixme+d3d,fixme+dxgi,fixme+wined3d,fixme+vulkan");
+            /* DroidDeck's own default for this option; wined3d's Vulkan renderer can expose a device the client
+               accepts, while GL through Zink reported dx11:false. */
+            SetEnvironmentVariableW(L"WINE_D3D_CONFIG", L"renderer=vulkan");
         }
     }
     /* Force Wine's own d3d11/dxgi only when the Proton's DXVK cannot load in this ARM64 client. Wine applies the
@@ -475,18 +778,37 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     DWORD overrides_len = GetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides,
                                                   (DWORD)(sizeof(overrides) / sizeof(overrides[0])));
     size_t overrides_cap = sizeof(overrides) / sizeof(overrides[0]);
-    if (!dxvk_unusable_in_arm64()) {
-        log_bridge("launch: the Proton's ARM64 DXVK is kept");
-    } else if (overrides_len == 0) {
-        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", builtin_3d);
-    } else if ((size_t)overrides_len + 1 + wcslen(builtin_3d) + 1 <= overrides_cap) {
-        overrides[overrides_len] = L';';
-        memcpy(overrides + overrides_len + 1, builtin_3d, (wcslen(builtin_3d) + 1) * sizeof(WCHAR));
-        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides);
-    } else {
-        log_bridge("launch: WINEDLLOVERRIDES too long; Wine's d3d11/dxgi not forced");
+    int retired = retire_broken_dxvk(directory);
+    WORD exe_machine = 0;
+    if (pe_machine_of(exe, &exe_machine)) {
+        char line[96];
+        snprintf(line, sizeof(line), "launch: game exe machine=0x%04x", exe_machine);
+        log_bridge(line);
     }
-    BOOL started = CreateProcessW(exe, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, DETACHED_PROCESS,
+    fix_dll_path();
+    probe_builtins();
+    if (!retired && !dxvk_unusable_in_arm64()) {
+        log_bridge("launch: the Proton's ARM64 DXVK is kept");
+    } else {
+        /* Third layer: env vars from a PE parent were not picked up on the device, but Wine reads DllOverrides
+           from this key for every process in the prefix. */
+        int registry = reg_write_string(HKEY_CURRENT_USER, "Software\\Wine\\DllOverrides", "dxgi", "builtin") &&
+                       reg_write_string(HKEY_CURRENT_USER, "Software\\Wine\\DllOverrides", "d3d11", "builtin");
+        log_bridge(registry ? "launch: prefix DllOverrides keep dxgi/d3d11 builtin"
+                            : "launch: could not write the prefix DllOverrides");
+        if (overrides_len == 0) {
+            SetEnvironmentVariableW(L"WINEDLLOVERRIDES", builtin_3d);
+        } else if ((size_t)overrides_len + 1 + wcslen(builtin_3d) + 1 <= overrides_cap) {
+            overrides[overrides_len] = L';';
+            memcpy(overrides + overrides_len + 1, builtin_3d, (wcslen(builtin_3d) + 1) * sizeof(WCHAR));
+            SetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides);
+        } else {
+            log_bridge("launch: WINEDLLOVERRIDES too long; Wine's d3d11/dxgi not forced");
+        }
+    }
+    dump_child_env(directory);
+    run_d3d_probe(directory);
+    BOOL started = CreateProcessW(app_name, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, DETACHED_PROCESS,
                                   NULL, directory, &startup, child);
     if (game_log != INVALID_HANDLE_VALUE) CloseHandle(game_log);
     if (!started) {
@@ -495,7 +817,7 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
         if (n > 0) log_bridge(line);
         return 0;
     }
-    log_bridge("launch: game output appended to wow-game.log; Wine's d3d11/dxgi forced");
+    log_bridge("launch: started the game; its output goes to wow-game.log");
     return 1;
 }
 
