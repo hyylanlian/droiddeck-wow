@@ -381,6 +381,53 @@ static void focus_game(HANDLE process, DWORD process_id) {
     }
 }
 
+/* An ARM64 process can load only an AArch64 or ARM64X image. DroidDeck-Bionic-14.1-r85 ships an x86-64 DXVK under
+ * dxvk/aarch64-windows and links it into the prefix's system32, so a native ARM64 client's LoadLibrary(dxgi.dll)
+ * fails with ERROR_BAD_EXE_FORMAT and it gives up with "No suitable gpu found". In that case Wine's own d3d11/dxgi
+ * (wined3d) are the pair that works; a real ARM64/ARM64X DXVK installed later is left alone. */
+static int pe_machine_of(const WCHAR *path, WORD *machine) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    BYTE header[512];
+    DWORD read = 0;
+    int ok = 0;
+    if (ReadFile(file, header, sizeof(header), &read, NULL) && read >= 0x40) {
+        DWORD offset = 0;
+        memcpy(&offset, header + 0x3c, sizeof(offset));
+        if (offset + 6 <= read) {
+            memcpy(machine, header + offset + 4, sizeof(*machine));
+            ok = 1;
+        }
+    }
+    CloseHandle(file);
+    return ok;
+}
+
+static int dxvk_unusable_in_arm64(void) {
+    static const WCHAR suffix[] = L"\\pfx\\drive_c\\windows\\system32\\";
+    static const WCHAR *const dlls[] = {L"dxgi.dll", L"d3d11.dll"};
+    const char *compat = getenv("STEAM_COMPAT_DATA_PATH");
+    if (!compat || compat[0] != '/') return 1;
+    char narrow[4096];
+    int n = snprintf(narrow, sizeof(narrow), "Z:%s", compat);
+    if (n <= 0 || (size_t)n >= sizeof(narrow)) return 1;
+    WCHAR base[4096];
+    if (!MultiByteToWideChar(CP_UTF8, 0, narrow, -1, base, 4096)) return 1;
+    for (size_t i = 0; base[i]; i++) if (base[i] == L'/') base[i] = L'\\';
+    for (size_t i = 0; i < sizeof(dlls) / sizeof(dlls[0]); i++) {
+        WCHAR path[4096];
+        wcsncpy(path, base, 4095);
+        path[4095] = 0;
+        wcsncat(path, suffix, 4095 - wcslen(path));
+        wcsncat(path, dlls[i], 4095 - wcslen(path));
+        WORD machine = 0;
+        if (!pe_machine_of(path, &machine)) return 1;
+        if (machine != 0xaa64 && machine != 0xa64e) return 1;
+    }
+    return 0;
+}
+
 /* Wine's CreateProcessW does not strip quotes from the first token, and the game's loader fails on a quoted path:
  * pass the executable as lpApplicationName and keep the first command-line token bare (short path when needed).
  *
@@ -421,16 +468,16 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
             SetEnvironmentVariableW(L"WINEDEBUG", L"-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan");
         }
     }
-    /* An ARM64 client cannot load the DXVK this Proton links into the prefix: that file is an x86-64 PE
-       (the client's gx.log: "LoadLibrary(dxgi.dll) Failed (HR:0x000000C1) Bad EXE format" -> "No suitable gpu
-       found"). Wine's own d3d11/dxgi (wined3d on OpenGL/Zink) are the pair that works in an ARM64 process.
-       Wine applies the last override for a name, so appending to the Proton's list makes ours win. */
+    /* Force Wine's own d3d11/dxgi only when the Proton's DXVK cannot load in this ARM64 client. Wine applies the
+       last override for a name, so appending to the Proton's list makes ours win. */
     static const WCHAR builtin_3d[] = L"d3d11=b;dxgi=b";
     WCHAR overrides[4096];
     DWORD overrides_len = GetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides,
                                                   (DWORD)(sizeof(overrides) / sizeof(overrides[0])));
     size_t overrides_cap = sizeof(overrides) / sizeof(overrides[0]);
-    if (overrides_len == 0) {
+    if (!dxvk_unusable_in_arm64()) {
+        log_bridge("launch: the Proton's ARM64 DXVK is kept");
+    } else if (overrides_len == 0) {
         SetEnvironmentVariableW(L"WINEDLLOVERRIDES", builtin_3d);
     } else if ((size_t)overrides_len + 1 + wcslen(builtin_3d) + 1 <= overrides_cap) {
         overrides[overrides_len] = L';';
