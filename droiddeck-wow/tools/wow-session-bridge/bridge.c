@@ -421,6 +421,24 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
             SetEnvironmentVariableW(L"WINEDEBUG", L"-all,+debugstr,err+dxgi,err+d3d11,err+wined3d,err+winevulkan");
         }
     }
+    /* An ARM64 client cannot load the DXVK this Proton links into the prefix: that file is an x86-64 PE
+       (the client's gx.log: "LoadLibrary(dxgi.dll) Failed (HR:0x000000C1) Bad EXE format" -> "No suitable gpu
+       found"). Wine's own d3d11/dxgi (wined3d on OpenGL/Zink) are the pair that works in an ARM64 process.
+       Wine applies the last override for a name, so appending to the Proton's list makes ours win. */
+    static const WCHAR builtin_3d[] = L"d3d11=b;dxgi=b";
+    WCHAR overrides[4096];
+    DWORD overrides_len = GetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides,
+                                                  (DWORD)(sizeof(overrides) / sizeof(overrides[0])));
+    size_t overrides_cap = sizeof(overrides) / sizeof(overrides[0]);
+    if (overrides_len == 0) {
+        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", builtin_3d);
+    } else if ((size_t)overrides_len + 1 + wcslen(builtin_3d) + 1 <= overrides_cap) {
+        overrides[overrides_len] = L';';
+        memcpy(overrides + overrides_len + 1, builtin_3d, (wcslen(builtin_3d) + 1) * sizeof(WCHAR));
+        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", overrides);
+    } else {
+        log_bridge("launch: WINEDLLOVERRIDES too long; Wine's d3d11/dxgi not forced");
+    }
     BOOL started = CreateProcessW(exe, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, DETACHED_PROCESS,
                                   NULL, directory, &startup, child);
     if (game_log != INVALID_HANDLE_VALUE) CloseHandle(game_log);
@@ -430,7 +448,7 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
         if (n > 0) log_bridge(line);
         return 0;
     }
-    log_bridge("launch: game output appended to wow-game.log");
+    log_bridge("launch: game output appended to wow-game.log; Wine's d3d11/dxgi forced");
     return 1;
 }
 
