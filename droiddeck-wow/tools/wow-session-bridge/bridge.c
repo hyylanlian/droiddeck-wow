@@ -1010,7 +1010,6 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
             /* DXVK only says which Vulkan device it tried when it is told to keep a log. */
             SetEnvironmentVariableW(L"DXVK_LOG_PATH", helper_dir);
             SetEnvironmentVariableW(L"DXVK_LOG_LEVEL", L"info");
-            SetEnvironmentVariableW(L"WINEDEBUG", L"err+all,fixme+d3d,fixme+dxgi,fixme+wined3d,fixme+vulkan");
             /* DroidDeck's own default for this option; wined3d's Vulkan renderer can expose a device the client
                accepts, while GL through Zink reported dx11:false. */
             SetEnvironmentVariableW(L"WINE_D3D_CONFIG", L"renderer=vulkan");
@@ -1054,7 +1053,9 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     }
     dump_child_env(directory);
     run_d3d_probe(directory);
-    BOOL started = CreateProcessW(app_name, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, DETACHED_PROCESS,
+    /* Diagnostic: the client's own D3D calls explain why it drops the adapter. */
+    SetEnvironmentVariableW(L"WINEDEBUG", L"err+all,+dxgi,+d3d11");
+    BOOL started = CreateProcessW(app_name, command, NULL, NULL, game_log != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW,
                                   NULL, directory, &startup, child);
     if (game_log != INVALID_HANDLE_VALUE) CloseHandle(game_log);
     if (!started) {
