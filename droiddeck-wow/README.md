@@ -68,7 +68,7 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 403f8dd6fc03247584006d51bce716e23638259320bb53bb297ac9579d192de0
+gzip sha256 6dbdabe10b959b8814f43ab79e46576c29c9d0d8e76a7328964144c918c4ff89
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
@@ -78,15 +78,14 @@ gzip sha256 403f8dd6fc03247584006d51bce716e23638259320bb53bb297ac9579d192de0
 客户端需要**纯 ARM64** 的 DXVK。`DroidDeck-Bionic-14.1-r85` 的
 `files/lib/wine/dxvk/aarch64-windows/` 实际是 **ARM64EC (0x8664)**，纯 ARM64 进程无法加载
 （`ERROR_BAD_EXE_FORMAT (0xC1)`，随后 `No suitable gpu found`）；Wine 自带的 wined3d 又会被客户端判为
-`dx11:false`。因此 APK 额外打包 MSYS2 `clangarm64` 的 **DXVK 3.1.1**（`coff-arm64`）：
+`dx11:false`。因此 helper 直接**内置** MSYS2 `clangarm64` 的 **DXVK 3.1.1**（`coff-arm64`）：
 
-- assets：`wow-dxvk-arm64/dxgi.bin`、`wow-dxvk-arm64/d3d11.bin`（gzip，避免发版检查的裸 PE），
-  `LICENSE` 同目录；
-- 应用把两者解压到 `<game>/wow-dxvk/`；
-- helper 把它们复制进 `<prefix>/drive_c/windows/system32/`，并把 prefix 的
+- 源文件：`tools/wow-session-bridge/dxvk/{dxgi,d3d11}.dll`，由 `dxvk_blob.S` 以 `.incbin` 编进 helper
+  （许可证同目录 `LICENSE`）；
+- 每次启动时 helper 把它们写入 `<prefix>/drive_c/windows/system32/`（大小相同就跳过），并把 prefix 的
   `HKCU\Software\Wine\DllOverrides` 的 `dxgi`/`d3d11` 设为 `native,builtin`；
-- 只有没有可用的纯 ARM64 DXVK 时，才回退 Wine 的 wined3d（并把启动目录/system32 里 machine type
-  不对的 `dxgi.dll`/`d3d11.dll` 改名为 `*.x64-broken` 备份）。
+- 只有写不进去时，才回退 Wine 的 wined3d（并把启动目录/system32 里 machine type 不对的
+  `dxgi.dll`/`d3d11.dll` 改名为 `*.x64-broken` 备份）。日志行：`launch: embedded ARM64 DXVK ...`。
 
 路径里带空格也能启动：Android 存储没有 8.3 短名，Wine 的 `GetShortPathNameW` 会原样返回长名，于是
 helper 先 `SetCurrentDirectoryW(exe 所在目录)`，再把**裸文件名**（`Wow-ARM64.exe`，无空格）作为
