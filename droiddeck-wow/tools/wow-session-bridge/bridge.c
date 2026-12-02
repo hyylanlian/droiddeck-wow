@@ -427,6 +427,22 @@ static int wide_from_path(const char *path, WCHAR *out) {
     return 1;
 }
 
+/* Steam's tool paths are guest paths (/root/..., /usr/...) in the no-proot runtime; they live under DDNATV_ROOT on
+ * the Android side, which is what Wine's Z: can open. Z: and other absolute Windows paths pass through. */
+static void guest_path_to_android(const char *path, char *out, size_t capacity) {
+    char root[PATH_CHARS];
+    size_t root_len = 0;
+    int android = !strncmp(path, "/data/", 6) || !strncmp(path, "/storage/", 9) ||
+                  !strncmp(path, "/sdcard/", 8) || !strncmp(path, "/system/", 8) ||
+                  !strncmp(path, "/apex/", 6) || !strncmp(path, "/vendor/", 8);
+    if (path[0] == '/' && !android && GetEnvironmentVariableA("DDNATV_ROOT", root, sizeof(root)))
+        root_len = strlen(root);
+    if (root_len && strncmp(path, root, root_len) != 0)
+        snprintf(out, capacity, "%s%s", root, path);
+    else
+        snprintf(out, capacity, "%s", path);
+}
+
 static int dxvk_unusable_in_arm64(void) {
     static const WCHAR *const dlls[] = {L"dxgi.dll", L"d3d11.dll"};
     WCHAR dir[PATH_CHARS];
@@ -687,9 +703,10 @@ static void patch_builtin_dxgi(void) {
             if (!end) end = strchr(part, ';');
             size_t len = end ? (size_t)(end - part) : strlen(part);
             if (len && len < 900 && count < 8) {
-                char base[1024];
+                char base[1024], android[PATH_CHARS + 256];
                 snprintf(base, sizeof(base), "%.*s", (int)len, part);
-                if (wide_from_path(base, dir) &&
+                guest_path_to_android(base, android, sizeof(android));
+                if (wide_from_path(android, dir) &&
                     join_path(path, PATH_CHARS, dir, L"files\\lib\\wine\\aarch64-windows\\dxgi.dll"))
                     copy_text(candidates[count++], PATH_CHARS, path);
             }
@@ -782,8 +799,9 @@ static void fix_dll_path(void) {
             if (!end) end = strchr(part, ';');
             size_t len = end ? (size_t)(end - part) : strlen(part);
             if (len && len < 900) {
-                char base[1024], wine[1300], dll_dir[1400], builtin[1500], dxvk_dir[1560], dxvk[1600];
-                snprintf(base, sizeof(base), "%.*s", (int)len, part);
+                char entry[1024], base[PATH_CHARS + 256], wine[1300], dll_dir[1400], builtin[1500], dxvk_dir[1560], dxvk[1600];
+                snprintf(entry, sizeof(entry), "%.*s", (int)len, part);
+                guest_path_to_android(entry, base, sizeof(base));
                 snprintf(wine, sizeof(wine), "%s/files/lib/wine", base);
                 snprintf(dll_dir, sizeof(dll_dir), "%s/aarch64-windows", base);
                 snprintf(builtin, sizeof(builtin), "%s/aarch64-windows", wine);
@@ -826,11 +844,12 @@ static void install_dxvk_arm64(void) {
                 if (!end) end = strchr(part, ';');
                 size_t len = end ? (size_t)(end - part) : strlen(part);
                 if (len && len < 900) {
-                    char cand[PATH_CHARS + 128];
+                    char cand[PATH_CHARS + 128], android[PATH_CHARS + 320];
                     snprintf(cand, sizeof(cand), "%.*s/files/lib/wine/dxvk/aarch64-windows", (int)len, part);
+                    guest_path_to_android(cand, android, sizeof(android));
                     WCHAR wide[PATH_CHARS], file[PATH_CHARS];
                     WORD machine = 0;
-                    if (wide_from_path(cand, wide) && join_path(file, PATH_CHARS, wide, names[i]) &&
+                    if (wide_from_path(android, wide) && join_path(file, PATH_CHARS, wide, names[i]) &&
                         pe_machine_of(file, &machine) && (machine == 0xaa64 || machine == 0xa64e)) {
                         copy_text(src, PATH_CHARS, file);
                         break;
