@@ -466,6 +466,251 @@ static int retire_if_wrong_arch(const WCHAR *path, const char *where, const char
     return moved;
 }
 
+/* Wine's dxgi answers IDXGIAdapter::CheckInterfaceSupport(ID3D11Device) with DXGI_ERROR_UNSUPPORTED for everything
+ * but the D3D10 interfaces, so the client marks the adapter dx11:false and exits with "No suitable gpu found".
+ * Both adapter implementations are rewritten to return S_OK (and the same high UMD version DXVK reports) before the
+ * client starts. The file is patched in place, so a later launch finds the stub already there. */
+static const BYTE dxgi_d3d10_1_guid[16] = {
+    0x8f, 0x4c, 0x7e, 0x9b, 0x2c, 0x34, 0x06, 0x41, 0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0};
+static const BYTE dxgi_ok_stub[28] = {
+    0x00, 0x00, 0x80, 0x52, /* mov w0, #0 */
+    0xa2, 0x00, 0x00, 0xb4, /* cbz x2, +20 */
+    0xe3, 0xe1, 0x84, 0xd2, /* movz x3, #0x270f */
+    0x63, 0x0c, 0xa0, 0xf2, /* movk x3, #0x63, lsl 16 */
+    0x63, 0x04, 0xe0, 0xf2, /* movk x3, #0x23, lsl 48 */
+    0x43, 0x00, 0x00, 0xf9, /* str x3, [x2] */
+    0xc0, 0x03, 0x5f, 0xd6  /* ret */
+};
+
+typedef struct {
+    char name[9];
+    DWORD va, vsz, rsz, ptr;
+} pe_part;
+
+static DWORD le32(const BYTE *p) {
+    return (DWORD)p[0] | (DWORD)p[1] << 8 | (DWORD)p[2] << 16 | (DWORD)p[3] << 24;
+}
+
+static WORD le16(const BYTE *p) { return (WORD)(p[0] | p[1] << 8); }
+
+static int pe_split(const BYTE *b, DWORD size, pe_part *parts, int capacity, int *count) {
+    if (size < 0x40 || b[0] != 'M' || b[1] != 'Z') return 0;
+    DWORD pe = le32(b + 0x3c);
+    if (pe + 24 > size || le32(b + pe) != 0x00004550) return 0;
+    if (le16(b + pe + 4) != 0xaa64) return 0;
+    int n = le16(b + pe + 6);
+    WORD opt = le16(b + pe + 20);
+    DWORD table = pe + 24 + opt;
+    if (n < 1 || n > capacity || table + (DWORD)n * 40 > size) return 0;
+    for (int i = 0; i < n; i++) {
+        const BYTE *s = b + table + (DWORD)i * 40;
+        memset(&parts[i], 0, sizeof(parts[i]));
+        memcpy(parts[i].name, s, 8);
+        parts[i].vsz = le32(s + 8);
+        parts[i].va = le32(s + 12);
+        parts[i].rsz = le32(s + 16);
+        parts[i].ptr = le32(s + 20);
+    }
+    *count = n;
+    return 1;
+}
+
+static pe_part *pe_find(pe_part *parts, int count, const char *name) {
+    for (int i = 0; i < count; i++)
+        if (!strncmp(parts[i].name, name, 8)) return &parts[i];
+    return NULL;
+}
+
+static int pe_off_to_rva(pe_part *parts, int count, DWORD off, DWORD *rva) {
+    for (int i = 0; i < count; i++) {
+        if (off >= parts[i].ptr && off < parts[i].ptr + parts[i].rsz) {
+            *rva = parts[i].va + (off - parts[i].ptr);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int pe_rva_to_off(pe_part *parts, int count, DWORD rva, DWORD *off) {
+    for (int i = 0; i < count; i++) {
+        if (rva >= parts[i].va && rva < parts[i].va + parts[i].rsz) {
+            *off = parts[i].ptr + (rva - parts[i].va);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static DWORD pe_function_start(pe_part *parts, int count, const BYTE *b, DWORD rva) {
+    pe_part *pdata = pe_find(parts, count, ".pdata");
+    if (!pdata) return 0;
+    DWORD best = 0;
+    for (DWORD k = 0; k + 8 <= pdata->rsz; k += 8) {
+        DWORD begin = le32(b + pdata->ptr + k);
+        if (begin && begin <= rva && begin > best) best = begin;
+    }
+    return best;
+}
+
+/* The client's failing call returns DXGI_ERROR_UNSUPPORTED; only CheckInterfaceSupport materialises that value. */
+static int dxgi_function_matches(pe_part *parts, int count, const BYTE *b, DWORD start) {
+    pe_part *text = pe_find(parts, count, ".text");
+    DWORD off;
+    if (!text || !pe_rva_to_off(parts, count, start, &off)) return 0;
+    DWORD end = off + 0x1000;
+    if (end > text->ptr + text->rsz) end = text->ptr + text->rsz;
+    for (DWORD p = off; p + 8 <= end; p += 4)
+        if (le32(b + p) == 0x52800080 && le32(b + p + 4) == 0x72b10f40) return 1;
+    return 0;
+}
+
+/* Returns the number of functions rewritten; 0 also covers "not the adapter implementation" and I/O failures. */
+static int patch_dxgi_file(const WCHAR *path) {
+    HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER size64;
+    if (!GetFileSizeEx(file, &size64) || size64.QuadPart <= 0 || size64.QuadPart > 16 * 1024 * 1024) {
+        CloseHandle(file);
+        return 0;
+    }
+    DWORD size = (DWORD)size64.QuadPart;
+    BYTE *bytes = malloc(size);
+    if (!bytes) {
+        CloseHandle(file);
+        return 0;
+    }
+    DWORD got = 0;
+    while (got < size) {
+        DWORD chunk = 0;
+        if (!ReadFile(file, bytes + got, size - got, &chunk, NULL) || !chunk) break;
+        got += chunk;
+    }
+    int patched = 0, targets = 0;
+    pe_part parts[24];
+    int count = 0;
+    if (got == size && pe_split(bytes, size, parts, 24, &count)) {
+        pe_part *text = pe_find(parts, count, ".text");
+        DWORD guids[4];
+        int nguids = 0;
+        if (text)
+            for (DWORD i = 0; i + 16 <= size && nguids < 4; i++)
+                if (!memcmp(bytes + i, dxgi_d3d10_1_guid, 16) &&
+                    pe_off_to_rva(parts, count, i, &guids[nguids]))
+                    nguids++;
+        DWORD starts[8];
+        int nstarts = 0;
+        for (DWORD i = 0; text && nguids && i + 16 <= text->rsz; i += 4) {
+            DWORD ins = le32(bytes + text->ptr + i);
+            if ((ins & 0x9f000000) != 0x90000000) continue;
+            DWORD rd = ins & 0x1f;
+            DWORD imm = ((ins >> 5) & 0x7ffff) << 2 | ((ins >> 29) & 3);
+            if (imm & 0x100000) imm -= 0x200000;
+            unsigned long long page =
+                ((text->va + i) & ~0xfffULL) + ((unsigned long long)(long long)imm << 12);
+            for (int j = 1; j <= 3; j++) {
+                DWORD at = i + 4 * (DWORD)j;
+                if (at + 4 > text->rsz) break;
+                DWORD add = le32(bytes + text->ptr + at);
+                if ((add & 0xff000000) != 0x91000000 || ((add >> 5) & 0x1f) != rd) continue;
+                DWORD addr = (DWORD)(page + ((add >> 10) & 0xfff) * (((add >> 22) & 1) ? 0x1000u : 1u));
+                for (int g = 0; g < nguids; g++) {
+                    if (addr != guids[g]) continue;
+                    DWORD fn = pe_function_start(parts, count, bytes, text->va + at);
+                    if (!fn) continue;
+                    int known = 0;
+                    for (int k = 0; k < nstarts; k++)
+                        if (starts[k] == fn) known = 1;
+                    if (!known && nstarts < 8) starts[nstarts++] = fn;
+                }
+            }
+        }
+        for (int k = 0; k < nstarts; k++) {
+            if (!dxgi_function_matches(parts, count, bytes, starts[k])) continue;
+            targets++;
+            DWORD off;
+            if (!pe_rva_to_off(parts, count, starts[k], &off) ||
+                off + sizeof(dxgi_ok_stub) > size || !memcmp(bytes + off, dxgi_ok_stub, sizeof(dxgi_ok_stub)))
+                continue;
+            memcpy(bytes + off, dxgi_ok_stub, sizeof(dxgi_ok_stub));
+            patched++;
+        }
+        if (patched) {
+            SetFilePointer(file, 0, NULL, FILE_BEGIN);
+            DWORD put = 0;
+            while (put < size) {
+                DWORD chunk = 0;
+                if (!WriteFile(file, bytes + put, size - put, &chunk, NULL) || !chunk) break;
+                put += chunk;
+            }
+            FlushFileBuffers(file);
+        }
+    }
+    free(bytes);
+    CloseHandle(file);
+    if (targets && !patched) log_wide("launch: dxgi already answers D3D11: ", path);
+    if (patched) {
+        log_wide("launch: dxgi patched for the D3D11 adapter check: ", path);
+        char line[96];
+        snprintf(line, sizeof(line), "launch: dxgi CheckInterfaceSupport rewritten in %d function(s)", patched);
+        log_bridge(line);
+    }
+    return patched;
+}
+
+static void strip_nt_prefix(WCHAR *path) {
+    if (!wcsncmp(path, L"\\??\\", 4)) memmove(path, path + 4, (wcslen(path + 4) + 1) * sizeof(WCHAR));
+}
+
+/* The builtin loader path and the prefix's system32 copy can differ; both are the same code, so both are patched. */
+static void patch_builtin_dxgi(void) {
+    WCHAR (*candidates)[PATH_CHARS] = malloc(8 * sizeof(*candidates));
+    if (!candidates) return;
+    int count = 0;
+    WCHAR dir[PATH_CHARS], path[PATH_CHARS];
+    char value[2048];
+    if (GetEnvironmentVariableA("WINEDLLDIR0", value, sizeof(value))) {
+        if (wide_from_path(value, dir) && join_path(path, PATH_CHARS, dir, L"aarch64-windows\\dxgi.dll"))
+            copy_text(candidates[count++], PATH_CHARS, path);
+    }
+    WCHAR sys[PATH_CHARS];
+    if (system_dir(sys) && join_path(path, PATH_CHARS, sys, L"dxgi.dll") && count < 8)
+        copy_text(candidates[count++], PATH_CHARS, path);
+    if (GetEnvironmentVariableA("WINEPREFIX", value, sizeof(value))) {
+        if (wide_from_path(value, dir) && join_path(path, PATH_CHARS, dir, L"drive_c\\windows\\system32\\dxgi.dll") &&
+            count < 8)
+            copy_text(candidates[count++], PATH_CHARS, path);
+    }
+    if (GetEnvironmentVariableA("STEAM_COMPAT_TOOL_PATHS", value, sizeof(value))) {
+        for (char *part = value; part && *part;) {
+            char *end = strchr(part, ':');
+            if (!end) end = strchr(part, ';');
+            size_t len = end ? (size_t)(end - part) : strlen(part);
+            if (len && len < 900 && count < 8) {
+                char base[1024];
+                snprintf(base, sizeof(base), "%.*s", (int)len, part);
+                if (wide_from_path(base, dir) &&
+                    join_path(path, PATH_CHARS, dir, L"files\\lib\\wine\\aarch64-windows\\dxgi.dll"))
+                    copy_text(candidates[count++], PATH_CHARS, path);
+            }
+            part = end ? end + 1 : NULL;
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        copy_text(path, PATH_CHARS, candidates[i]);
+        strip_nt_prefix(path);
+        int duplicate = 0;
+        for (int k = 0; k < i; k++) {
+            copy_text(dir, PATH_CHARS, candidates[k]);
+            strip_nt_prefix(dir);
+            if (!wcscmp(dir, path)) duplicate = 1;
+        }
+        if (duplicate || !file_exists(path)) continue;
+        patch_dxgi_file(path);
+    }
+    free(candidates);
+}
+
 /* Wine's ARM64 builtins were not found in this Proton (LoadLibrary(dxgi.dll) turned into ERROR_MOD_NOT_FOUND
  * after the x86-64 file was retired), so record where the loader looks and what those directories hold. */
 static void log_env(const char *name) {
@@ -787,6 +1032,7 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
     }
     fix_dll_path();
     probe_builtins();
+    patch_builtin_dxgi();
     if (!retired && !dxvk_unusable_in_arm64()) {
         log_bridge("launch: the Proton's ARM64 DXVK is kept");
     } else {
