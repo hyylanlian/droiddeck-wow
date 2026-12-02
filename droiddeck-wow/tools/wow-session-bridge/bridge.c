@@ -827,7 +827,7 @@ static void fix_dll_path(void) {
 /* The prefix's system32 links usually point at the tool's ARM64 DXVK, but a prefix touched by another Proton can
  * still hold Wine's builtin, which the client rejects ("dx11:false", then "No suitable gpu found"). Put the tool's
  * native DXVK there explicitly; Wine's builtin remains reachable through WINEDLLPATH as the fallback. */
-static void install_dxvk_arm64(void) {
+static void install_dxvk_arm64(const WCHAR *directory) {
     char prefix[PATH_CHARS];
     if (!GetEnvironmentVariableA("WINEPREFIX", prefix, sizeof(prefix))) return;
     char sys_a[PATH_CHARS + 64];
@@ -837,8 +837,16 @@ static void install_dxvk_arm64(void) {
     static const WCHAR *const names[] = {L"dxgi.dll", L"d3d11.dll"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         WCHAR src[PATH_CHARS] = {0};
+        /* The app unpacks the bundled pure-ARM64 DXVK next to the helper; the Proton's aarch64 DXVK is ARM64EC. */
+        WCHAR bundled_dir[PATH_CHARS], bundled[PATH_CHARS];
+        WORD bundled_machine = 0;
+        if (join_path(bundled_dir, PATH_CHARS, directory, L"wow-dxvk") &&
+            join_path(bundled, PATH_CHARS, bundled_dir, names[i]) &&
+            pe_machine_of(bundled, &bundled_machine) &&
+            (bundled_machine == 0xaa64 || bundled_machine == 0xa64e))
+            copy_text(src, PATH_CHARS, bundled);
         char tools[2048];
-        if (GetEnvironmentVariableA("STEAM_COMPAT_TOOL_PATHS", tools, sizeof(tools))) {
+        if (!src[0] && GetEnvironmentVariableA("STEAM_COMPAT_TOOL_PATHS", tools, sizeof(tools))) {
             for (char *part = tools; part && *part;) {
                 char *end = strchr(part, ':');
                 if (!end) end = strchr(part, ';');
@@ -1121,10 +1129,12 @@ static int launch_game(const WCHAR *exe, const WCHAR *directory, const WCHAR *co
         snprintf(line, sizeof(line), "launch: game exe machine=0x%04x", exe_machine);
         log_bridge(line);
     }
-    fix_dll_path();
     probe_builtins();
     patch_builtin_dxgi();
-    install_dxvk_arm64();
+    install_dxvk_arm64(directory);
+    /* Only when no usable ARM64 DXVK landed in system32 does WINEDLLPATH need to point at Wine's builtins; while
+       DXVK is there, leaving it unset keeps the native override resolving to system32. */
+    if (dxvk_unusable_in_arm64()) fix_dll_path();
     if (!dxvk_unusable_in_arm64()) {
         /* A previous run forced builtin in the prefix registry after retiring a broken x86-64 DXVK; that outlives
            the environment's n,b and would keep Wine's wined3d D3D11 in use. Put the native order back. */
