@@ -68,7 +68,7 @@ python3 integrate.py --upstream-dir /root/build/DroidDeck-0.7.11 --report
 
 ```
 PE32+ executable (GUI) Aarch64, msvcrt only
-gzip sha256 9825f4cf244b4d16a7855f1cd8c75a60c30e0ed943aaf923b87c61df28198f08
+gzip sha256 8f07379a556cb316e2be20abfba7fc3c12c550a215e4192bd7e5001dfb10d836
 ```
 
 游戏本身（`Wow-ARM64.exe`）的 stdout/stderr 追加到 `<game>/wow-game.log`，并给子进程设
@@ -80,10 +80,16 @@ gzip sha256 9825f4cf244b4d16a7855f1cd8c75a60c30e0ed943aaf923b87c61df28198f08
 只接受 `aarch64 (0xAA64)` 或 `ARM64X (0xA64E)`。`DroidDeck-Bionic-14.1-r85` 在
 `files/lib/wine/dxvk/aarch64-windows/` 里放的是 **x86-64 (0x8664)** DXVK 并链进 `system32`，原生 ARM64
 客户端因此 `LoadLibrary(dxgi.dll)` 拿到 `ERROR_BAD_EXE_FORMAT (0xC1)`，随即 `No suitable gpu found`
-（客户端 `_forever_/Logs/gx.log` 原文）。遇到这种镜像就在子进程环境追加
+（客户端 `_forever_/Logs/gx.log` 原文）。遇到这种镜像时，helper 先把 `system32`（以及启动目录）里
+machine type 不对的 `dxgi.dll`/`d3d11.dll` 改名为 `*.x64-broken` 备份（Wine 不保证把 PE 父进程的
+`WINEDLLOVERRIDES` 传给子进程，真机验证过：只设环境变量时客户端仍加载了 x86-64 DXVK），再追加
 `WINEDLLOVERRIDES=…;d3d11=b;dxgi=b`（Wine 同名取最后一条），改用 Wine 自带的 ARM64
 `d3d11.dll`/`dxgi.dll`（wined3d on OpenGL/Zink）；若以后装的是真正的 ARM64/ARM64X DXVK，则原样保留，
 不会被覆盖。
+
+路径里带空格也能启动：Android 存储没有 8.3 短名，Wine 的 `GetShortPathNameW` 会原样返回长名，于是
+helper 先 `SetCurrentDirectoryW(exe 所在目录)`，再把**裸文件名**（`Wow-ARM64.exe`，无空格）作为
+`lpApplicationName` 和命令行首 token 交给 `CreateProcessW`，避免客户端加载器被引号/空格卡住。
 
 `integrate.py` 校验该 sha256（`anchors.json` 的 `assets`）。若本机只有 sysroot 型工具链，`chkstk.S`
 提供 ARM64 栈探测（compiler-rt 里同名实现），使 helper 不依赖 libgcc。该 sysroot 的 msvcrt 导入库里
