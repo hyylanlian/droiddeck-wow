@@ -39,6 +39,15 @@ int main(void) {
     HMODULE d3d11 = LoadLibraryW(L"d3d11.dll");
     HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
     printf("LoadLibrary d3d11=%p dxgi=%p\n", (void *)d3d11, (void *)dxgi);
+    WCHAR module[1024];
+    if (dxgi) {
+        DWORD n = GetModuleFileNameW(dxgi, module, 1024);
+        printf("dxgi module path=%ls (%lu)\n", n ? module : L"?", (unsigned long)n);
+    }
+    if (d3d11) {
+        DWORD n = GetModuleFileNameW(d3d11, module, 1024);
+        printf("d3d11 module path=%ls (%lu)\n", n ? module : L"?", (unsigned long)n);
+    }
     create_device_fn create = d3d11 ? (create_device_fn)(void *)GetProcAddress(d3d11, "D3D11CreateDevice") : NULL;
     create_factory_fn factory_fn = dxgi ? (create_factory_fn)(void *)GetProcAddress(dxgi, "CreateDXGIFactory1") : NULL;
     void *factory = NULL;
