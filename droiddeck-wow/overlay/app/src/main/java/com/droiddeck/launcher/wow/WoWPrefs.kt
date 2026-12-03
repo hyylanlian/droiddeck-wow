@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.wow
 
 import android.content.Context
+import com.droiddeck.launcher.session.SessionDisplay
+import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionService
 import java.util.Locale
 
 /**
@@ -68,13 +71,15 @@ object WoWPrefs {
     }
 
     /**
-     * The landscape size of the window the game is shown in, which is also the gamescope output size. Not the
-     * panel's physical mode: on a 2x-density panel that is twice the window, so the game would only supersample
-     * before gamescope scales back down to the window.
+     * The gamescope output the run session will present the game at: the panel aspect at the session's resolution
+     * (720p by default), exactly as `SessionActivity.outputSize` computes it. Neither the display's physical mode
+     * (2x the output on this panel) nor `displayMetrics` (2954x1440 while the output is 1584x720) is that size.
      */
     fun nativeResolution(context: Context): String {
-        val metrics = context.resources.displayMetrics
-        return "${maxOf(metrics.widthPixels, metrics.heightPixels)}x${minOf(metrics.widthPixels, metrics.heightPixels)}"
+        val panel = SessionDisplay.panelSize(context)
+        val choice = SessionPrefs.resolutionChoice(context, SessionService.MODE_RUN, panel)
+        val (width, height) = SessionDisplay.resolveChoice(panel, choice)
+        return "${maxOf(width, height)}x${minOf(width, height)}"
     }
 
     fun browserLogin(context: Context): Boolean =
