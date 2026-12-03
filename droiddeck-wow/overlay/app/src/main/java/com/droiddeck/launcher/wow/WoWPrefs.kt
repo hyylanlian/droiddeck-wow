@@ -1,7 +1,6 @@
 package com.droiddeck.launcher.wow
 
 import android.content.Context
-import android.view.WindowManager
 import java.util.Locale
 
 /**
@@ -68,17 +67,14 @@ object WoWPrefs {
             .apply { if (value == null) remove(DXVK_OWN) else putString(DXVK_OWN, value) }.apply()
     }
 
-    /** The panel's own landscape size, for the experimental "native" render size. */
+    /**
+     * The landscape size of the window the game is shown in, which is also the gamescope output size. Not the
+     * panel's physical mode: on a 2x-density panel that is twice the window, so the game would only supersample
+     * before gamescope scales back down to the window.
+     */
     fun nativeResolution(context: Context): String {
-        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        // Physical mode, not the activity window: displayMetrics can be sized by the window and system bars,
-        // which would turn "native" into 1280x720 on a 1584x720 panel.
-        @Suppress("DEPRECATION")
-        val mode = manager?.defaultDisplay?.mode
         val metrics = context.resources.displayMetrics
-        val width = mode?.physicalWidth ?: metrics.widthPixels
-        val height = mode?.physicalHeight ?: metrics.heightPixels
-        return "${maxOf(width, height)}x${minOf(width, height)}"
+        return "${maxOf(metrics.widthPixels, metrics.heightPixels)}x${minOf(metrics.widthPixels, metrics.heightPixels)}"
     }
 
     fun browserLogin(context: Context): Boolean =
