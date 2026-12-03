@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.wow
 
 import android.content.Context
+import android.view.WindowManager
 import java.util.Locale
 
 /**
@@ -69,8 +70,15 @@ object WoWPrefs {
 
     /** The panel's own landscape size, for the experimental "native" render size. */
     fun nativeResolution(context: Context): String {
+        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        // Physical mode, not the activity window: displayMetrics can be sized by the window and system bars,
+        // which would turn "native" into 1280x720 on a 1584x720 panel.
+        @Suppress("DEPRECATION")
+        val mode = manager?.defaultDisplay?.mode
         val metrics = context.resources.displayMetrics
-        return "${maxOf(metrics.widthPixels, metrics.heightPixels)}x${minOf(metrics.widthPixels, metrics.heightPixels)}"
+        val width = mode?.physicalWidth ?: metrics.widthPixels
+        val height = mode?.physicalHeight ?: metrics.heightPixels
+        return "${maxOf(width, height)}x${minOf(width, height)}"
     }
 
     fun browserLogin(context: Context): Boolean =

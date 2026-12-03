@@ -19,11 +19,13 @@ object WoWDiagnostics {
 
     private val FILES = listOf(
         WoWPaths.LOG,
-        "wow-d3dprobe.txt",
-        "wow-env.txt",
+        // The helper writes these two into the flavor folder it runs the game from, not the game root.
+        "${WoWPaths.FLAVOR}/wow-d3dprobe.txt",
+        "${WoWPaths.FLAVOR}/wow-env.txt",
         "Wow-ARM64_dxgi.log",
         "Wow-ARM64_d3d11.log",
-        "${WoWPaths.FLAVOR}/Config.wtf",
+        // Same layout WoWPaths.configWtf uses; the client creates it on first save.
+        "${WoWPaths.FLAVOR}/WTF/Config.wtf",
     )
 
     fun export(folder: File): File {

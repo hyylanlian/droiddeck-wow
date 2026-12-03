@@ -18,23 +18,34 @@ class WoWDiagnosticsTest {
     fun `export contains the logs and omits credentials`() {
         val root = tempFolder.newFolder()
         File(root, WoWPaths.LOG).writeText("bridge\n")
-        File(root, "wow-env.txt").writeText("DXVK_CONFIG=dxgi.maxFrameRate=60\n")
+        File(root, "Wow-ARM64_dxgi.log").writeText("dxgi\n")
         File(root, "wow-login.txt").writeText("secret\n")
         File(root, "wow-identity.txt").writeText("secret\n")
-        val logs = File(root, "${WoWPaths.FLAVOR}/Logs").apply { mkdirs() }
-        File(logs, "gx.log").writeText("Monitor 0 Size(1584x720)\n")
-        File(root, "${WoWPaths.FLAVOR}/Config.wtf").writeText("SET gxApi \"D3D11\"\n")
+        val flavor = File(root, WoWPaths.FLAVOR).apply { mkdirs() }
+        File(flavor, "wow-env.txt").writeText("DXVK_CONFIG=dxgi.maxFrameRate=60\n")
+        File(flavor, "wow-d3dprobe.txt").writeText("rect=0,0,1584,720\n")
+        File(flavor, "WTF").mkdirs()
+        File(flavor, "WTF/Config.wtf").writeText("SET gxApi \"D3D11\"\n")
+        File(flavor, "Logs").mkdirs()
+        File(flavor, "Logs/gx.log").writeText("Monitor 0 Size(1584x720)\n")
 
         val zip = WoWDiagnostics.export(root)
 
         assertTrue(zip.name.matches(Regex("wow-diagnostics-\\d{8}-\\d{6}\\.zip")))
         ZipFile(zip).use { archive ->
-            val names = archive.entries().toList().map { it.name }
-            assertTrue(names.contains(WoWPaths.LOG))
-            assertTrue(names.contains("wow-env.txt"))
-            assertTrue(names.contains("${WoWPaths.FLAVOR}/Logs/gx.log"))
-            assertTrue(names.contains("${WoWPaths.FLAVOR}/Config.wtf"))
-            assertFalse(names.any { it.contains("login") || it.contains("identity") || it.contains("WTF/") })
+            val names = archive.entries().toList().map { it.name }.toSet()
+            assertEquals(
+                setOf(
+                    WoWPaths.LOG,
+                    "Wow-ARM64_dxgi.log",
+                    "${WoWPaths.FLAVOR}/wow-d3dprobe.txt",
+                    "${WoWPaths.FLAVOR}/wow-env.txt",
+                    "${WoWPaths.FLAVOR}/WTF/Config.wtf",
+                    "${WoWPaths.FLAVOR}/Logs/gx.log",
+                ),
+                names,
+            )
+            assertFalse(names.any { it.contains("login") || it.contains("identity") })
             assertEquals(
                 "Monitor 0 Size(1584x720)\n",
                 archive.getInputStream(archive.getEntry("${WoWPaths.FLAVOR}/Logs/gx.log")).use { it.readBytes() }
