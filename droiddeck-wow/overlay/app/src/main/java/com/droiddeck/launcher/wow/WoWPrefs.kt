@@ -1,10 +1,13 @@
 package com.droiddeck.launcher.wow
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The single `DXVK_CONFIG` value the store writes: the cooling profile first, then the frame-rate cap when one is
@@ -18,6 +21,18 @@ internal fun dxvkConfig(cooling: Boolean, frameCap: Int): String? {
     }
     if (frameCap > 0) parts += "dxgi.maxFrameRate=$frameCap"
     return parts.takeIf { it.isNotEmpty() }?.joinToString(",")
+}
+
+/**
+ * The largest `baseWidth`x`baseHeight` frame that fits the output's area at the output's aspect, both sides even:
+ * 1280x720 on a 1584x720 window is 1424x648. Same fit as wow-forever's `fitScreenSize`.
+ */
+internal fun fitRenderSize(baseWidth: Int, baseHeight: Int, outputWidth: Int, outputHeight: Int): Pair<Int, Int> {
+    if (outputWidth <= 0 || outputHeight <= 0) return baseWidth to baseHeight
+    val aspect = maxOf(outputWidth, outputHeight).toDouble() / minOf(outputWidth, outputHeight)
+    val height = sqrt(baseWidth.toDouble() * baseHeight / aspect)
+    val width = height * aspect
+    return ((width / 2).roundToInt() * 2) to ((height / 2).roundToInt() * 2)
 }
 
 /**
@@ -45,9 +60,14 @@ object WoWPrefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(REGION, region.patchRegion).apply()
     }
 
+    /** Adreno 8xx gets the 720p area fit; older tiers keep a fixed size they can drive. */
     fun resolution(context: Context): WoWResolution =
         WoWResolution.of(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(RESOLUTION, null))
-            ?: WoWResolution.P1080
+            ?: when (GpuInfo.detect().family) {
+                GpuInfo.Family.A8XX -> WoWResolution.FIT_720
+                GpuInfo.Family.A7XX_LOW -> WoWResolution.P900
+                else -> WoWResolution.P1080
+            }
 
     fun setResolution(context: Context, resolution: WoWResolution) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(RESOLUTION, resolution.size).apply()
@@ -75,10 +95,14 @@ object WoWPrefs {
      * (720p by default), exactly as `SessionActivity.outputSize` computes it. Neither the display's physical mode
      * (2x the output on this panel) nor `displayMetrics` (2954x1440 while the output is 1584x720) is that size.
      */
-    fun nativeResolution(context: Context): String {
+    fun sessionOutputSize(context: Context): Pair<Int, Int> {
         val panel = SessionDisplay.panelSize(context)
         val choice = SessionPrefs.resolutionChoice(context, SessionService.MODE_RUN, panel)
-        val (width, height) = SessionDisplay.resolveChoice(panel, choice)
+        return SessionDisplay.resolveChoice(panel, choice)
+    }
+
+    fun nativeResolution(context: Context): String {
+        val (width, height) = sessionOutputSize(context)
         return "${maxOf(width, height)}x${minOf(width, height)}"
     }
 
@@ -173,13 +197,21 @@ enum class WoWRegion(val patchRegion: String, val portal: String, val label: Str
 enum class WoWResolution(val size: String, val label: String, val experimental: Boolean) {
     NATIVE("native", "原生", true),
     P720("1280x720", "720p", false),
+    FIT_720("fit720", "720p 自适应", false),
     P900("1600x900", "900p", false),
     P1080("1920x1080", "1080p", false),
     P1440("2560x1440", "1440p", true);
 
-    /** The `WxH` written to Config.wtf; "native" resolves to the panel's landscape size. */
-    fun actualSize(context: Context): String =
-        if (this == NATIVE) WoWPrefs.nativeResolution(context) else size
+    /** The `WxH` written to Config.wtf; "native" is the output itself and "fit720" 720p fitted to its area. */
+    fun actualSize(context: Context): String {
+        if (this == NATIVE) return WoWPrefs.nativeResolution(context)
+        if (this == FIT_720) {
+            val (outputWidth, outputHeight) = WoWPrefs.sessionOutputSize(context)
+            val (width, height) = fitRenderSize(1280, 720, outputWidth, outputHeight)
+            return "${width}x${height}"
+        }
+        return size
+    }
 
     companion object {
         fun of(size: String?): WoWResolution? = entries.firstOrNull { it.size == size }

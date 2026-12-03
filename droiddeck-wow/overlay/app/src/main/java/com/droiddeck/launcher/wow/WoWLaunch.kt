@@ -102,7 +102,8 @@ object WoWLaunch {
             "WINEESYNC" to "0",
             "MESA_VK_WSI_PRESENT_MODE" to "mailbox",
             "PULSE_LATENCY_MSEC" to "144",
-            "WINEDEBUG" to "-all,+debugstr",
+            "WINEDEBUG" to "-all",
+            "DROIDDECK_GAME_TU_DEBUG" to "noconform,sysmem",
             WoWIdentity.HOSTNAME_ENV to identity.computerName,
         ).forEach { (name, value) -> GameEnvironmentStore.setDefault(app, scope, name, value) }
         applyDxvkProfile(app, scope, WoWPrefs.perfMode(app) == WoWPerfMode.MAX, WoWPrefs.frameCap(app))

@@ -239,6 +239,7 @@ internal fun WoWInfinitePage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             }
         }
         Text("原生：" + WoWPrefs.nativeResolution(ctx), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("720p 自适应：" + WoWResolution.FIT_720.actualSize(ctx), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Section("性能")
         ChoiceRow(
